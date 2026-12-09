@@ -1640,6 +1640,42 @@ reproducibility (given the same solver):
   or functions that only a now-omitted lemma mentioned. Shrinking the
   declaration stream to the goal's own footprint is NOT conformant: it changes
   which symbols exist and, under a budget, can change outcomes.
+- **Lemma-free structural-induction subgoal (normative, #211).** Before the full
+  attempt on each STRUCTURAL-induction subgoal — the per-constructor subgoals of
+  induction on a single datatype binder — a kernel MUST attempt that subgoal with its
+  declarations, its defining-equation axioms and its induction hypothesis, but
+  **no lemma library**, at the reduced budget `(set-option :rlimit 4000000)`.
+  Only `unsat` is accepted — it discharges the subgoal from strictly fewer
+  premises, which is sound — and the subgoal is then treated as discharged. Any
+  other result (including `sat`, which under a case split is not a refutation)
+  is DISCARDED and the subgoal proceeds to the unchanged full attempt, so the
+  recorded outcome is again the UNION: no property provable before can regress.
+  A wall-cap hit here is NOT recorded as an invalid attempt, for the same reason
+  as the deterministic-instantiation preview: the attempt is optional, the full
+  attempt runs regardless, and that attempt's own validity governs the negative
+  case. Rationale: this is the SAME non-monotonicity the lemma-free first
+  attempt addresses, applied where it decides more outcomes. The first attempt
+  is made on the WHOLE goal — but a goal with a datatype binder is
+  inductive-eligible precisely because it is expected to need induction, so its
+  direct attempt is usually futile and the probe is spent where it cannot help,
+  while the subgoals that would benefit never receive it. The corpus witness is
+  `insert.commutative`, whose `Cons` subgoal carries five admissible lemmas
+  about `length`, `is-sorted` and `count` while the subgoal is about two nested
+  `insert` applications: with them it costs 586,960 rlimit under one solver
+  version and does not terminate within 50000000 under another; with the lemma
+  block dropped it discharges at 25,918 and 27,211 respectively. To be precise
+  about WHAT is omitted: only the lemma `(assert …)` lines are dropped. The
+  induction-hypothesis assert, the field declarations introduced for the
+  constructor, and the declaration and defining-equation-axiom streams are
+  emitted UNCHANGED, for the same reason given above — shrinking the declaration
+  stream is not conformant. Like every induction-phase script, this one is not
+  pinned in `prove/scripts.txt`; it is compared across kernels by the VERDICT it
+  yields, not byte-for-byte. SCOPED DELIBERATELY: this clause binds structural
+  induction only. The lexicographic and recursion-induction schemes emit their
+  own subgoals and are NOT covered, because the corpus evidence above is from a
+  structural subgoal and extending an outcome-affecting MUST past its evidence
+  would oblige every kernel to a search this one has not measured. Widening it
+  is a separate change with its own witness.
 - **Direct-attempt budget on inductive-eligible goals (normative, #50, #56).** A
   goal is INDUCTIVE-ELIGIBLE if it has at least one datatype-typed binder (a
   candidate for structural/lexicographic induction) OR at least one `Int`-typed

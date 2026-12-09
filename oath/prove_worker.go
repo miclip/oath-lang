@@ -864,9 +864,21 @@ func topoFuncOrder(st *Store) []string {
 //
 // None of these is reachable by a dependency-graph closure, which is why a change
 // here forces a FULL pass rather than a delta one (planProofScan).
+// strategyRev is the PROVER STRATEGY REVISION, and it exists because the config
+// line is what decides whether a settled store is re-scanned. A strategy that
+// changes which goals prove is outcome-affecting, but it is invisible to a
+// fingerprint built only from kernel version, budgets and the instantiation
+// flag — so planProofScan would read a settled corpus as unchanged and the new
+// proofs would never land. kernelVersion does NOT move for a strategy addition
+// (it names the protocol the kernel speaks, not its search), which is exactly
+// why this is separate. BUMP IT whenever a strategy is added, removed or
+// reordered.
+const strategyRev = 2 // 2: lemma-free structural-induction subgoal probe (#211)
+
 func proveConfigLine() string {
-	return fmt.Sprintf("cfg:kernel=%s;rlimit=%d;wallcap=%ds;instantiate=%t;\n",
-		kernelVersion, effectiveRlimit(), int64(proveWallCap()/time.Second), instantiationEnabled())
+	return fmt.Sprintf("cfg:kernel=%s;rlimit=%d;wallcap=%ds;instantiate=%t;strategy=%d;\n",
+		kernelVersion, effectiveRlimit(), int64(proveWallCap()/time.Second),
+		instantiationEnabled(), strategyRev)
 }
 
 // recordProofScanMarker snapshots the settled state: the config, every object's

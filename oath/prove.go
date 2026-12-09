@@ -2008,6 +2008,46 @@ func (c *smtCtx) proveOneInner(d *Def, h string, m *Meta, p *Prop, pi int) propO
 					}
 				}
 			}
+			// LEMMA-FREE SUBGOAL PROBE (#211). The same non-monotonicity the
+			// DIRECT phase already guards against, applied where this corpus's
+			// hard goals actually live. A budget-limited solver is non-monotone
+			// in its axiom set, so the direct phase tries the goal with no
+			// lemmas first — but that probe is spent on a goal that, being
+			// induction-eligible, is usually futile directly, and the induction
+			// subgoals it would have rescued never get it.
+			//
+			// MEASURED on insert.commutative's Cons subgoal, which carries five
+			// admitted lemmas about length, is_sorted and count while the goal
+			// is about two nested inserts — none of them mentions the term the
+			// goal is made of. With them: 586,960 rlimit under z3 4.16.0, and
+			// unprovable at 50M under 5.3.1. Stripped to this subgoal's IH and
+			// its defining axioms: 25,918 and 27,211. The surplus premises cost
+			// one solver 22x and cost the other the proof.
+			//
+			// SOUND BY THE SAME ARGUMENT AS ITS TWO SIBLINGS, and it is the
+			// argument that lets this be added at all: only `unsat` is taken,
+			// the unchanged full attempt below runs on every other result, and
+			// proving from FEWER premises is strictly sound. So the recorded
+			// outcome is the UNION — no goal that proves today can stop
+			// proving, and a `sat` or an exhausted budget here is not evidence
+			// of anything. A wall-cap hit is deliberately not recorded as
+			// invalid, for the reason the instantiation preview states: this
+			// attempt is optional and the fallback's own validity governs the
+			// negative case.
+			//
+			// OUTSIDE THE ENUMERATED SET, like every induction-phase script
+			// (§7.2). The enumerate guard keeps it out of scriptAttempts, so
+			// prove/scripts.txt and prove/attempts.txt do not move: a second
+			// kernel reproduces the VERDICT from §7.2's description rather than
+			// these exact bytes.
+			if !c.enumerate {
+				if lf, _ := c.solve("induction-lemma-free",
+					fmt.Sprintf("binder %d ctor %d", i, ci),
+					buildScript(extraDecls, extraAsserts, subgoal, false, false, nil),
+					lemmaFreeRlimit()); strings.HasPrefix(lf, "unsat") {
+					continue
+				}
+			}
 			out, capHit := c.solve("induction", fmt.Sprintf("binder %d ctor %d", i, ci),
 				script(extraDecls, extraAsserts, subgoal, false), effectiveRlimit())
 			if capHit {

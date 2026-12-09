@@ -1882,13 +1882,38 @@ Homebrew moved local z3 to 5.3.1 while CI pins 4.16.0, so every local conformanc
 run was red and the upgrade needed sizing rather than assuming. The answer came
 out the opposite way from the first evidence, and the arc is the point.
 
-**A 4M sweep of all 680 corpus properties (per-object) found 32 GAINS and no
-regression**, which reads irresistibly as "strictly more, nothing less". 22 of
-the 32 discharge LEMMA-FREE on the first attempt, 20 are in the webhook app, and
-`bad-reverse.involution` — genuinely true, since that definition's body is `xs`
-— takes 84 rlimit units where 4.16.0 failed at 400M. Zero script-hash mismatches
-against `fixtures/prove/scripts.txt`, so the comparison was byte-identical
-scripts at one budget with the solver as the only variable.
+**THE 32-GAIN FIGURE IN THIS SECTION'S ORIGINAL TEXT, AND IN COMMIT a26c3a0'S
+SUBJECT LINE, WAS WRONG.** It is corrected below rather than deleted, because
+the commit is immutable and because the way it was produced is the lesson.
+
+A 4M sweep of the corpus found 32 properties the LEDGER records as unproven and
+the sweep proves, which reads irresistibly as "5.3.1 proves 32 more". It is not
+a statement about the solver. The baseline differed in more than the solver:
+the committed ledger's verdicts were derived by an OLDER KERNEL, so the diff
+conflates nine months of prover improvement with the version change. The
+control that settles it is one command — the same sweep under 4.16.0 shows the
+SAME gains, and the real `apiProve` path proves `gh-rejected` 6/7 under 4.16.0
+where the ledger records 0/7.
+
+**SO THE COMMITTED LEDGER IS STALE AGAINST ITS OWN KERNEL**, which is a finding
+worth more than the one being hunted: the corpus is under-proven by roughly
+twenty-seven properties with no version change at all, and every figure derived
+from it understates what the machine can currently establish.
+
+**The honest solver delta — same kernel, same method, same settled lemma state,
+same 4M budget, z3 the only difference — is +7 and -3 out of 681.** 5.3.1 proves
+`e-div` x2, `e-mod`, `rot-h2` x3 and `secret-is-usable.latin1-is-usable`; 4.16.0
+proves `config-has-key.finds-head`, `rot-h3.decomposes-in-range` and
+`rot-hl.decomposes-in-range`. Net +4, not +32.
+
+> **THE ASYMMETRY IS THE DURABLE LESSON, AND IT IS ABOUT THE MEASURER RATHER
+> THAN THE MEASUREMENT. The REGRESSIONS here were measured rigorously — the
+> exact script extracted, both solvers run on identical bytes, consumed rlimit
+> reported — and they survive. The GAINS were measured against a baseline that
+> differed in more than one variable, and they did not.** The careful method was
+> in hand the whole time and was applied to the result that was doubted, not to
+> the result that was wanted. A control is cheapest exactly when the answer is
+> already pleasing, which is when it is least likely to be run.
 
 **Then the normative budget contradicted it.** `sort.preserves-counts` —
 insertion sort's 7/7, the exhibit named first in `CLAUDE.md` — comes back
