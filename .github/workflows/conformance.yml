@@ -56,7 +56,17 @@ jobs:
       - name: build cloud driver (compile guard; stays dependency-free)
         run: cd oath && go build -tags cloud ./...
       - name: unit tests
-        run: cd oath && go test ./... && go test -tags cloud -run 'TestGCSObjectsRoundTrip' ./...
+        # AN EXPLICIT TIMEOUT, because the inherited one was never chosen. `go
+        # test` defaults to 10m per package, and this package's proof-bearing
+        # tests had grown to ~89% of that before anything here changed — so the
+        # suite was one variance away from a red CI that says "timeout" and
+        # looks like a hang. #211's lemma-free subgoal probe buys one extra
+        # reduced-budget solver call per structural subgoal, which pushed it
+        # over: 475s standalone, 601.6s under a local gate sweep against a 600s
+        # default. The runtime is a FACT about a suite that proves things; the
+        # limit is a number nobody picked. 30m leaves real headroom and still
+        # fails loudly on an actual hang rather than running to the job cap.
+        run: cd oath && go test -timeout 30m ./... && go test -tags cloud -timeout 30m -run 'TestGCSObjectsRoundTrip' ./...
       # BEFORE `make verify`, and that ordering is load-bearing. The playground's
       # corpus is a MIRROR of codebase/, not a pin — the playground-assets target
       # says so — and the snapshot embeds log.jsonl. `make verify` re-puts every
