@@ -1642,7 +1642,8 @@ reproducibility (given the same solver):
   which symbols exist and, under a budget, can change outcomes.
 - **Lemma-free structural-induction subgoal (normative, #211).** Before the full
   attempt on each STRUCTURAL-induction subgoal — the per-constructor subgoals of
-  induction on a single datatype binder — a kernel MUST attempt that subgoal with its
+  induction on a single datatype binder — and BEFORE the deterministic-
+  instantiation preview below, a kernel MUST attempt that subgoal with its
   declarations, its defining-equation axioms and its induction hypothesis, but
   **no lemma library**, at the reduced budget `(set-option :rlimit 4000000)`.
   Only `unsat` is accepted — it discharges the subgoal from strictly fewer
@@ -1670,7 +1671,47 @@ reproducibility (given the same solver):
   emitted UNCHANGED, for the same reason given above — shrinking the declaration
   stream is not conformant. Like every induction-phase script, this one is not
   pinned in `prove/scripts.txt`; it is compared across kernels by the VERDICT it
-  yields, not byte-for-byte. SCOPED DELIBERATELY: this clause binds structural
+  yields, not byte-for-byte.
+
+  Six further obligations, each stated because an independent implementation of
+  an earlier draft had to INFER it:
+
+  - **ORDER against the preview below is FIXED, and it is not a free choice.**
+    Both say "before the … attempt" and both anchor on the same full attempt, so
+    neither "first" ordered them against the other. Verdicts are identical
+    either way — both accept only `unsat` and both discharge the same subgoal —
+    but the solver-call count and the §7.5 emission are not, so two conformant
+    kernels would differ observably. This probe runs FIRST. The choice is
+    measured rather than aesthetic: it is unconditional and discharges most
+    structural subgoals in milliseconds, while the preview fires only where a
+    composition exists, so probing first does strictly less total work.
+  - **PER SUBGOAL, not per phase.** A kernel probes and fully attempts one
+    constructor subgoal before probing the next. Probing every constructor
+    up-front is NOT conformant: it changes the emitted record set and makes
+    calls a kernel that fails an earlier subgoal never needs.
+  - **NO invalidity condition of this attempt taints the property**, not only a
+    wall-cap hit. §7.2's attempt validity has four (wall cap, missing telemetry,
+    memout, cancellation below budget) and an earlier draft named one, leaving a
+    literal reader free to let a probe memout invalidate a goal the full attempt
+    then proved. This attempt is optional; the full attempt's own validity
+    governs the negative case, for every condition.
+  - **The recorded method is that of the strategy that would otherwise have
+    discharged the subgoal** — `induction on <binder>`, indistinguishable from
+    the quantified path, exactly as the preview below records. The probe is not
+    a separate method.
+  - **Its §7.5 label MUST distinguish it from the full attempt on the same
+    subgoal.** §7.5 requires a property's attempts to be distinguishable, and
+    probe and full attempt share `(binder, constructor)` — so reusing the
+    quantified attempt's label is not conformant.
+  - **It runs even when the admissible set is EMPTY**, where the probe script is
+    byte-identical to the full attempt's and only the budget differs. The
+    obligation is unconditional, and §7.2's attempt reuse does not collapse the
+    two because its key includes the rlimit. A kernel MAY NOT skip the probe on
+    that ground. Note the cost this implies: on a goal the probe does not
+    rescue, a kernel buys one extra reduced-budget call per structural subgoal.
+
+  Hinted lemmas (#67) are dropped with the rest — "only the lemma `(assert …)`
+  lines" means all of them — so `oath hint` has no effect on this attempt. SCOPED DELIBERATELY: this clause binds structural
   induction only. The lexicographic and recursion-induction schemes emit their
   own subgoals and are NOT covered, because the corpus evidence above is from a
   structural subgoal and extending an outcome-affecting MUST past its evidence
@@ -1856,9 +1897,13 @@ reproducibility (given the same solver):
   canonicalized; it is now stably unproven at the normative budget.)
 - **Attempt-sequence stability (normative).** The rules above govern EVERY
   script the strategy sequence emits, not only the direct attempt: the
-  lemma-free first attempt, each structural-induction constructor subgoal,
-  each lexicographic subgoal, and each recursion-induction base and step
-  obligation. `prove/scripts.txt` witnesses only the direct attempt — 618
+  lemma-free first attempt, each structural-induction constructor subgoal AND
+  THE TWO PER-SUBGOAL PREVIEWS THAT PRECEDE IT (the lemma-free subgoal probe and
+  the deterministic-instantiation preview), each lexicographic subgoal, and each
+  recursion-induction base and step obligation. This list had omitted the
+  instantiation preview since that strategy was added; both previews are named
+  here now, because a list of "every script" that silently excludes two of them
+  invites a kernel to treat their bytes as unconstrained. `prove/scripts.txt` witnesses only the direct attempt — 618
   of the 3404 scripts this corpus emits — so a kernel could reproduce it
   exactly while emitting different bytes for every inductive subgoal.
   Consequently the bytes of each such script are determined by the rules
@@ -2623,7 +2668,8 @@ compares none of it.
 
 What remains normative is WHAT must be bound, not how. An emitted shard result
 MUST carry a CAMPAIGN IDENTITY binding the FULL determinism context — the proven set `S`, the author
-hints, the solver version, the effective rlimit (the inputs §7.2/§10.5 make a
+hints, the solver version, the effective rlimit, THE KERNEL'S STRATEGY SEQUENCE
+(the inputs §7.2/§10.5 make a
 proof outcome a function of), and THE PARTITION — both the assignment granularity
 and the shard count `n`. The partition belongs there because emissions produced
 under different ones are not one application of `F`: their union can
@@ -2631,7 +2677,21 @@ double-attempt one property and miss another. The self-check would catch that,
 but it would report it as a corpus defect rather than as the mixed campaign it
 is. `n` matters as much as granularity — two campaigns identical in every input
 but sharded 8 ways and 16 ways produce overlapping shard indices, so a merge that
-bound granularity alone would accept a set of emissions drawn from both. A merge MUST reject any emission whose campaign
+bound granularity alone would accept a set of emissions drawn from both.
+
+THE STRATEGY SEQUENCE IS NAMED EXPLICITLY BECAUSE THIS LIST SILENTLY WENT
+INCOMPLETE ONCE BEFORE. §7.2's sequence decides WHICH goals prove, so it is an
+input a proof outcome is a function of, and the parenthetical above already said
+as much — but the enumeration did not carry it, and two §7.2 strategies were
+added under that enumeration without it being revisited. Emissions from binaries
+whose sequences differ are not one application of `F`: one shard's property can
+discharge under a strategy the other's binary never attempts, and the merge would
+accept the union as a single campaign. A kernel binds this however it likes — a
+revision counter, a digest of the sequence, or the identity's own version — since
+§7.5 pins no encoding; what is normative is that two binaries with different
+strategy sequences MUST NOT merge as one campaign. A kernel that adds, removes or
+reorders a strategy without moving this binding has made its campaign identity
+stop discriminating, which no self-check downstream can recover. A merge MUST reject any emission whose campaign
 identity differs from its own BEFORE running the self-check: verdicts produced
 under different hints, a different solver, or a different budget are not one
 application of `F`, and their union verifies nothing. The merge MUST also require

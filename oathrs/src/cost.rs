@@ -100,6 +100,13 @@ pub mod strategy {
     /// consumer that keyed only on (strategy, detail) would otherwise merge
     /// them.
     pub const DIRECT_FALLBACK: &str = "direct-fallback";
+    /// §7.2 #211, the lemma-free probe of ONE constructor subgoal of single-binder
+    /// structural induction. A separate strategy name rather than an `induction`
+    /// record at a different `budget`, for the same reason `direct-fallback` is
+    /// separate: both attempts carry the SAME discriminator (`binder=<k>,ctor=<c>`)
+    /// and a consumer keyed only on (strategy, detail) would otherwise merge them.
+    /// Detail: `binder=<k>,ctor=<c>`.
+    pub const LEMMA_FREE_INDUCTION: &str = "lemma-free-induction";
     /// §7.2 deterministic instantiation, one constructor subgoal of structural
     /// induction with ground defining-equation instances.
     /// Detail: `binder=<k>,ctor=<c>`.

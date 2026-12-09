@@ -1969,46 +1969,18 @@ func (c *smtCtx) proveOneInner(d *Def, h string, m *Meta, p *Prop, pi int) propO
 				allUnsat = false
 				break
 			}
-			// DETERMINISTIC INSTANTIATION, tried FIRST (docs/deterministic-
-			// instantiation.md). The quantified defining-equation axioms do not
-			// e-match to a proof on composed-recursion subgoals; ground instances
-			// of those same equations, at the terms this subgoal mentions,
-			// discharge them. Only `unsat` is taken — a `sat` under a case split
-			// is not a refutation, and an exhausted budget is not evidence — so
-			// the unchanged quantified attempt below runs on every other result
-			// and NO goal that proves today can regress. A wall-cap hit here is
-			// deliberately NOT recorded as an invalid attempt: this attempt is
-			// optional, the fallback runs regardless, and that fallback's own
-			// validity is what governs the negative case (SPEC §7.2). Treating
-			// the preview's environmental abort as invalidating would let a busy
-			// machine suppress verdicts the search still reached.
+			// LEMMA-FREE SUBGOAL PROBE (#211), AHEAD OF THE INSTANTIATION PREVIEW
+			// BELOW. Both previews say "before the full attempt" and neither used to
+			// order them against each other, so two conformant kernels could differ
+			// in solver-call count and §7.5 emission while reaching identical
+			// verdicts — a blind implementation of §7.2 put this one first and the
+			// reference put it second, which is how the gap surfaced. §7.2 now fixes
+			// this order, chosen on measurement rather than taste: the probe is
+			// unconditional and discharges most structural subgoals in milliseconds,
+			// while the instantiation preview fires only where a composition exists,
+			// so probing first does strictly less total work.
 			//
-			// NOT RECORDED BY `scriptAttempts`. Enumeration (#139) pins the
-			// candidate scripts §10 exposes, and SPEC §7.2 places THIS attempt
-			// outside that surface on purpose: like every induction-phase script it
-			// is compared across kernels by the VERDICT it produces, not pinned in
-			// prove/scripts.txt byte-for-byte. So it stays out of the walk — a
-			// second kernel reproduces the verdict from the §7.2 description, not
-			// these exact bytes.
-			// NORMATIVE and ON by default (SPEC §7.2 "Deterministic
-			// instantiation"). instantiationEnabled gates only the
-			// OATH_PROVE_NO_INSTANTIATE debugging escape hatch. The enumerate guard
-			// keeps the attempt out of scriptAttempts: its script is compared across
-			// kernels by the VERDICT it yields, not pinned byte-for-byte in
-			// prove/scripts.txt — like every induction-phase script (§7.2).
-			if !c.enumerate && instantiationEnabled() {
-				if inst, omit := c.instantiatedSubgoal(d, h, p, i, dt, ci, fieldConsts); len(inst) > 0 {
-					iout, _ := c.solve("induction-instantiated",
-						fmt.Sprintf("binder %d ctor %d", i, ci),
-						buildScript(extraDecls, append(append([]string{}, inst...), extraAsserts...),
-							subgoal, false, false, omit),
-						instantiatedRlimit())
-					if strings.HasPrefix(iout, "unsat") {
-						continue
-					}
-				}
-			}
-			// LEMMA-FREE SUBGOAL PROBE (#211). The same non-monotonicity the
+			// The same non-monotonicity the
 			// DIRECT phase already guards against, applied where this corpus's
 			// hard goals actually live. A budget-limited solver is non-monotone
 			// in its axiom set, so the direct phase tries the goal with no
@@ -2046,6 +2018,45 @@ func (c *smtCtx) proveOneInner(d *Def, h string, m *Meta, p *Prop, pi int) propO
 					buildScript(extraDecls, extraAsserts, subgoal, false, false, nil),
 					lemmaFreeRlimit()); strings.HasPrefix(lf, "unsat") {
 					continue
+				}
+			}
+			// DETERMINISTIC INSTANTIATION, tried FIRST (docs/deterministic-
+			// instantiation.md). The quantified defining-equation axioms do not
+			// e-match to a proof on composed-recursion subgoals; ground instances
+			// of those same equations, at the terms this subgoal mentions,
+			// discharge them. Only `unsat` is taken — a `sat` under a case split
+			// is not a refutation, and an exhausted budget is not evidence — so
+			// the unchanged quantified attempt below runs on every other result
+			// and NO goal that proves today can regress. A wall-cap hit here is
+			// deliberately NOT recorded as an invalid attempt: this attempt is
+			// optional, the fallback runs regardless, and that fallback's own
+			// validity is what governs the negative case (SPEC §7.2). Treating
+			// the preview's environmental abort as invalidating would let a busy
+			// machine suppress verdicts the search still reached.
+			//
+			// NOT RECORDED BY `scriptAttempts`. Enumeration (#139) pins the
+			// candidate scripts §10 exposes, and SPEC §7.2 places THIS attempt
+			// outside that surface on purpose: like every induction-phase script it
+			// is compared across kernels by the VERDICT it produces, not pinned in
+			// prove/scripts.txt byte-for-byte. So it stays out of the walk — a
+			// second kernel reproduces the verdict from the §7.2 description, not
+			// these exact bytes.
+			// NORMATIVE and ON by default (SPEC §7.2 "Deterministic
+			// instantiation"). instantiationEnabled gates only the
+			// OATH_PROVE_NO_INSTANTIATE debugging escape hatch. The enumerate guard
+			// keeps the attempt out of scriptAttempts: its script is compared across
+			// kernels by the VERDICT it yields, not pinned byte-for-byte in
+			// prove/scripts.txt — like every induction-phase script (§7.2).
+			if !c.enumerate && instantiationEnabled() {
+				if inst, omit := c.instantiatedSubgoal(d, h, p, i, dt, ci, fieldConsts); len(inst) > 0 {
+					iout, _ := c.solve("induction-instantiated",
+						fmt.Sprintf("binder %d ctor %d", i, ci),
+						buildScript(extraDecls, append(append([]string{}, inst...), extraAsserts...),
+							subgoal, false, false, omit),
+						instantiatedRlimit())
+					if strings.HasPrefix(iout, "unsat") {
+						continue
+					}
 				}
 			}
 			out, capHit := c.solve("induction", fmt.Sprintf("binder %d ctor %d", i, ci),

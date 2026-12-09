@@ -873,7 +873,14 @@ func topoFuncOrder(st *Store) []string {
 // (it names the protocol the kernel speaks, not its search), which is exactly
 // why this is separate. BUMP IT whenever a strategy is added, removed or
 // reordered.
-const strategyRev = 2 // 2: lemma-free structural-induction subgoal probe (#211)
+const strategyRev = 3 // 2: lemma-free structural-induction subgoal probe (#211)
+//                           3: that probe moved AHEAD of the instantiation preview,
+//                              per §7.2's now-explicit order. A REORDER is
+//                              outcome-affecting for the same reason an addition is
+//                              — which strategy discharges a subgoal decides how
+//                              much budget the rest of the sequence ever sees — and
+//                              the rule above says so. It was still missed on the
+//                              first pass, by the author of the rule.
 
 func proveConfigLine() string {
 	return fmt.Sprintf("cfg:kernel=%s;rlimit=%d;wallcap=%ds;instantiate=%t;strategy=%d;\n",

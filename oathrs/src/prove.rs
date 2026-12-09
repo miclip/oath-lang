@@ -44,6 +44,20 @@ const DIRECT_Z3_RLIMIT: u64 = 4_000_000;
 // proof from strictly fewer premises is sound); every other result is DISCARDED
 // and the goal proceeds through the unchanged strategies, so the recorded outcome
 // is the UNION of lemma-free and the existing search — no regression is possible.
+//
+// SPEC §7.2 (#211) assigns the SAME reduced budget to the lemma-free probe of a
+// STRUCTURAL-INDUCTION SUBGOAL, which this constant also serves. That clause is
+// the same non-monotonicity applied where it decides more outcomes: a goal with
+// a datatype binder is inductive-eligible precisely because it is expected to
+// need induction, so the whole-goal probe above is usually futile while the
+// subgoals that would benefit never receive one. Its corpus witness is
+// `insert.commutative`, whose `Cons` subgoal carries five admissible lemmas
+// about `length`, `is-sorted` and `count` while the subgoal is about two nested
+// `insert` applications: with them it costs 586,960 rlimit under one solver
+// version and does not terminate within 50,000,000 under another; with the lemma
+// block dropped it discharges at 25,918 and 27,211. The clause is SCOPED to
+// structural induction — the lexicographic and recursion-induction schemes emit
+// their own subgoals and are deliberately NOT covered.
 const LEMMA_FREE_Z3_RLIMIT: u64 = 4_000_000;
 const DEFAULT_WALL_CAP_MS: u64 = 600_000;
 
@@ -1985,6 +1999,41 @@ impl<'a> Prover<'a> {
         let mut comps: Vec<Composition> = Vec::new();
         detect_compositions(self.store, &prop.body, 0, prop.binders.len(), k, def_hash, &mut comps);
         for (ci, (cname, cfields)) in di.ctors.iter().enumerate() {
+            // Both reduced-budget probes below and the full attempt discriminate
+            // their subgoal identically; the STRATEGY label is what separates
+            // them (SPEC §7.5).
+            let detail = format!("binder={},ctor={}", k, esc_detail(cname));
+
+            // SPEC §7.2 (#211), the LEMMA-FREE STRUCTURAL-INDUCTION SUBGOAL.
+            // BEFORE the full attempt on this subgoal, attempt it with the lemma
+            // ASSERT block dropped — declarations, defining-equation axioms, the
+            // constructor's field declarations and the induction hypothesis all
+            // UNCHANGED — at the reduced budget. Only `unsat` is accepted: it
+            // discharges this subgoal from strictly fewer premises, which is
+            // sound, and the subgoal is then treated as discharged. Every other
+            // result is DISCARDED, INCLUDING an environmental abort (`Err`): the
+            // clause states that a wall-cap hit here is NOT recorded as an
+            // invalid attempt, because the probe is optional and the full attempt
+            // runs regardless, so that attempt's own validity governs the
+            // negative case. Hence `Err` is dropped here and never taints.
+            if let Some(script) = self.induction_subgoal_script(
+                def_hash, prop, k, &dhash, &dargs, cname, cfields, &ind_sort, candidates, false,
+            ) {
+                if matches!(
+                    self.attempt(
+                        def_hash,
+                        pi,
+                        strategy::LEMMA_FREE_INDUCTION,
+                        &detail,
+                        &script,
+                        LEMMA_FREE_Z3_RLIMIT.min(z3_rlimit()),
+                    ),
+                    Ok(Outcome::Unsat)
+                ) {
+                    continue;
+                }
+            }
+
             // BEFORE the quantified subgoal attempt, try the reduced-budget
             // instantiated attempt; only `unsat` discharges this constructor.
             if !comps.is_empty()
@@ -1995,120 +2044,150 @@ impl<'a> Prover<'a> {
             {
                 continue;
             }
-            let mut cx = Cx::new(self.store);
-            let lem = self.build_lemmas(&mut cx, candidates);
-            let sortname = {
-                let s = sort_of(self.store, &prop.binders[k], &mut cx.sc);
-                s
-            };
-            let csmt = ctor_smt(cname, &sortname);
-            let fields: Vec<Ty> =
-                cfields.iter().map(|f| inst_field(f, &dargs, &dhash)).collect();
 
-            let mut decls = String::new();
-            // other binders -> constants
-            let mut base_env: Vec<Option<(String, Ty)>> = vec![None; prop.binders.len()];
-            for (j, bt) in prop.binders.iter().enumerate() {
-                if j == k {
-                    continue;
-                }
-                let vname = format!("b{}", j);
-                let s = sort_of(self.store, bt, &mut cx.sc);
-                decls.push_str(&format!("(declare-const {} {})\n", vname, s));
-                base_env[j] = Some((vname, bt.clone()));
-            }
-            // constructor field constants
-            let mut field_consts = Vec::new();
-            for (j, ft) in fields.iter().enumerate() {
-                let vname = format!("f{}", j);
-                let s = sort_of(self.store, ft, &mut cx.sc);
-                decls.push_str(&format!("(declare-const {} {})\n", vname, s));
-                field_consts.push((vname, ft.clone()));
-            }
-            let constructed = if fields.is_empty() {
-                csmt.clone()
-            } else {
-                let mut e = format!("({}", csmt);
-                for (v, _) in &field_consts {
-                    e.push(' ');
-                    e.push_str(v);
-                }
-                e.push(')');
-                e
+            let script = match self.induction_subgoal_script(
+                def_hash, prop, k, &dhash, &dargs, cname, cfields, &ind_sort, candidates, true,
+            ) {
+                Some(s) => s,
+                // The subgoal body is outside the provable fragment: this
+                // strategy validly fails, exactly as before.
+                None => return Ok(false),
             };
-
-            // induction hypotheses: for each recursive field (same sort), assert
-            // the property with the induction binder replaced by that field,
-            // other binders universally generalized.
-            let mut ih = String::new();
-            for (fi, ft) in fields.iter().enumerate() {
-                let fsort = {
-                    let mut sc = Sorts::default();
-                    sort_of(self.store, ft, &mut sc)
-                };
-                if fsort != ind_sort {
-                    continue;
-                }
-                let mut env = base_env.clone();
-                env[k] = Some((field_consts[fi].0.clone(), ft.clone()));
-                // universally quantify the other binders
-                let mut qdecls = String::new();
-                let mut qenv: Vec<(String, Ty)> = Vec::new();
-                for (j, slot) in env.iter().enumerate() {
-                    if j == k {
-                        qenv.push(slot.clone().unwrap());
-                        continue;
-                    }
-                    let bt = &prop.binders[j];
-                    let vname = format!("q{}", j);
-                    let s = sort_of(self.store, bt, &mut cx.sc);
-                    qdecls.push_str(&format!("({} {}) ", vname, s));
-                    qenv.push((vname, bt.clone()));
-                }
-                if let Ok((be, _)) = cx.tr(&prop.body, &qenv, &[], def_hash, &[]) {
-                    if qdecls.is_empty() {
-                        ih.push_str(&format!("(assert {})\n", be));
-                    } else {
-                        ih.push_str(&format!("(assert (forall ({}) {}))\n", qdecls.trim_end(), be));
-                    }
-                }
-            }
-
-            // subgoal: property with induction binder = constructed value
-            let mut senv: Vec<(String, Ty)> = Vec::new();
-            for (j, slot) in base_env.iter().enumerate() {
-                if j == k {
-                    senv.push((constructed.clone(), prop.binders[k].clone()));
-                } else {
-                    senv.push(slot.clone().unwrap());
-                }
-            }
-            let goal = match cx.tr(&prop.body, &senv, &[], def_hash, &[]) {
-                Ok((g, _)) => g,
-                Err(_) => return Ok(false),
-            };
-                let mut tail = String::new();
-            tail.push_str(&lem);
-            tail.push_str(&decls);
-            tail.push_str(&ih);
-            tail.push_str(&format!("(assert (not {}))\n(check-sat)\n", goal));
             // A subgoal must discharge (`unsat`). A valid non-unsat validly fails
             // the strategy; an invalid attempt taints it (SPEC §7.2 GRANULARITY).
             // Structural induction runs at the FULL budget (SPEC §7.2 #50).
-            match self.attempt(
-                def_hash,
-                pi,
-                strategy::INDUCTION,
-                &format!("binder={},ctor={}", k, esc_detail(cname)),
-                &Prover::assemble(&cx, &tail),
-                z3_rlimit(),
-            ) {
+            match self.attempt(def_hash, pi, strategy::INDUCTION, &detail, &script, z3_rlimit()) {
                 Ok(Outcome::Unsat) => {}
                 Ok(_) => return Ok(false),
                 Err(reason) => return Err(reason),
             }
         }
         Ok(true)
+    }
+
+    /// Build ONE per-constructor subgoal script of single-binder STRUCTURAL
+    /// induction (SPEC §7.2): the lemma asserts, the other binders as constants,
+    /// the constructor's fresh field constants, the induction hypothesis for
+    /// every recursive field, and the negated property at `b_k := (C f0..fn)`.
+    /// `None` iff the property body is outside the provable fragment at that
+    /// substitution.
+    ///
+    /// `include_lemmas = true` is the FULL attempt's script, byte-for-byte what
+    /// this kernel emitted before the parameter existed. `false` is SPEC §7.2
+    /// (#211)'s lemma-free probe: `build_lemmas` is still run for its CONTEXT
+    /// side effects, so the declaration and defining-equation-axiom streams are
+    /// the same bytes (a probe script may therefore legitimately carry orphan
+    /// declarations for symbols only a now-omitted lemma mentioned — shrinking
+    /// the declaration stream is explicitly NOT conformant); only the lemma
+    /// `(assert …)` lines disappear. Everything after them — field declarations,
+    /// induction hypothesis, negated subgoal — is identical.
+    #[allow(clippy::too_many_arguments)]
+    fn induction_subgoal_script(
+        &self,
+        def_hash: &str,
+        prop: &Prop,
+        k: usize,
+        dhash: &str,
+        dargs: &[Ty],
+        cname: &str,
+        cfields: &[Ty],
+        ind_sort: &str,
+        candidates: &[(String, usize, bool)],
+        include_lemmas: bool,
+    ) -> Option<String> {
+        let mut cx = Cx::new(self.store);
+        let lem = self.build_lemmas(&mut cx, candidates);
+        let lem = if include_lemmas { lem } else { String::new() };
+        let sortname = sort_of(self.store, &prop.binders[k], &mut cx.sc);
+        let csmt = ctor_smt(cname, &sortname);
+        let fields: Vec<Ty> = cfields.iter().map(|f| inst_field(f, dargs, dhash)).collect();
+
+        let mut decls = String::new();
+        // other binders -> constants
+        let mut base_env: Vec<Option<(String, Ty)>> = vec![None; prop.binders.len()];
+        for (j, bt) in prop.binders.iter().enumerate() {
+            if j == k {
+                continue;
+            }
+            let vname = format!("b{}", j);
+            let s = sort_of(self.store, bt, &mut cx.sc);
+            decls.push_str(&format!("(declare-const {} {})\n", vname, s));
+            base_env[j] = Some((vname, bt.clone()));
+        }
+        // constructor field constants
+        let mut field_consts = Vec::new();
+        for (j, ft) in fields.iter().enumerate() {
+            let vname = format!("f{}", j);
+            let s = sort_of(self.store, ft, &mut cx.sc);
+            decls.push_str(&format!("(declare-const {} {})\n", vname, s));
+            field_consts.push((vname, ft.clone()));
+        }
+        let constructed = if fields.is_empty() {
+            csmt.clone()
+        } else {
+            let mut e = format!("({}", csmt);
+            for (v, _) in &field_consts {
+                e.push(' ');
+                e.push_str(v);
+            }
+            e.push(')');
+            e
+        };
+
+        // induction hypotheses: for each recursive field (same sort), assert
+        // the property with the induction binder replaced by that field,
+        // other binders universally generalized.
+        let mut ih = String::new();
+        for (fi, ft) in fields.iter().enumerate() {
+            let fsort = {
+                let mut sc = Sorts::default();
+                sort_of(self.store, ft, &mut sc)
+            };
+            if fsort != ind_sort {
+                continue;
+            }
+            let mut env = base_env.clone();
+            env[k] = Some((field_consts[fi].0.clone(), ft.clone()));
+            // universally quantify the other binders
+            let mut qdecls = String::new();
+            let mut qenv: Vec<(String, Ty)> = Vec::new();
+            for (j, slot) in env.iter().enumerate() {
+                if j == k {
+                    qenv.push(slot.clone().unwrap());
+                    continue;
+                }
+                let bt = &prop.binders[j];
+                let vname = format!("q{}", j);
+                let s = sort_of(self.store, bt, &mut cx.sc);
+                qdecls.push_str(&format!("({} {}) ", vname, s));
+                qenv.push((vname, bt.clone()));
+            }
+            if let Ok((be, _)) = cx.tr(&prop.body, &qenv, &[], def_hash, &[]) {
+                if qdecls.is_empty() {
+                    ih.push_str(&format!("(assert {})\n", be));
+                } else {
+                    ih.push_str(&format!("(assert (forall ({}) {}))\n", qdecls.trim_end(), be));
+                }
+            }
+        }
+
+        // subgoal: property with induction binder = constructed value
+        let mut senv: Vec<(String, Ty)> = Vec::new();
+        for (j, slot) in base_env.iter().enumerate() {
+            if j == k {
+                senv.push((constructed.clone(), prop.binders[k].clone()));
+            } else {
+                senv.push(slot.clone().unwrap());
+            }
+        }
+        let goal = cx.tr(&prop.body, &senv, &[], def_hash, &[]).ok()?.0;
+
+        let mut tail = String::new();
+        tail.push_str(&lem);
+        tail.push_str(&decls);
+        tail.push_str(&ih);
+        tail.push_str(&format!("(assert (not {}))\n(check-sat)\n", goal));
+        Some(Prover::assemble(&cx, &tail))
     }
 
     /// Translate `prop` with the binders named in `fixed` bound to given SMT
@@ -3316,6 +3395,16 @@ fn campaign_identity_encode(
 ) -> String {
     let mut buf = String::new();
     buf.push_str("oath-sharded-campaign/v2\n");
+    // THE STRATEGY SEQUENCE, bound because §7.5 requires the campaign identity to
+    // bind every input a proof outcome is a function of, and §7.2's sequence
+    // decides WHICH goals prove. Without it, shard emissions from binaries whose
+    // sequences differ merge as one campaign: a property can discharge under a
+    // strategy the other binary never attempts, and the union verifies nothing
+    // that any single application of F produced. §7.5 pins no encoding, so a
+    // counter suffices; BUMP IT whenever a strategy is added, removed or
+    // reordered. 2: the lemma-free structural-induction subgoal probe (#211),
+    // ahead of the instantiation preview.
+    buf.push_str("strategy\t2\n");
     buf.push_str("solver\t");
     buf.push_str(solver_version);
     buf.push('\n');
@@ -6659,4 +6748,374 @@ mod tests {
         assert_eq!(seen.len(), 8, "every pass of every subgoal is distinguishable: {:?}", seen);
     }
 
+
+    // =======================================================================
+    // #211 — the LEMMA-FREE STRUCTURAL-INDUCTION SUBGOAL (SPEC §7.2).
+    //
+    // These are PURE: they compare the two SCRIPTS the clause relates, so no
+    // solver is needed. The clause's checkable content is exactly a statement
+    // about those bytes — "only the lemma `(assert …)` lines are dropped. The
+    // induction-hypothesis assert, the field declarations introduced for the
+    // constructor, and the declaration and defining-equation-axiom streams are
+    // emitted UNCHANGED ... shrinking the declaration stream is not conformant."
+    // =======================================================================
+
+    /// A list corpus with a datatype binder (so structural induction applies)
+    /// plus a definition `sum` that NO goal below reaches. `sum`'s lemma is
+    /// hinted in, which is what makes the orphan-declaration requirement
+    /// observable: `sum` is outside the goal's footprint, so its `declare-fun`
+    /// and defining-equation axiom reach the script ONLY via the lemma whose
+    /// assert the probe drops. `sum` is RECURSIVE deliberately — §7.2 INLINES a
+    /// non-recursive callee, so a non-recursive orphan would contribute no
+    /// declaration to observe.
+    const IND_SRC: &str = r#"
+(data List [a]
+  (Nil)
+  (Cons a (List a)))
+
+(defn length [a] [(xs (List a))] Int
+  (match xs
+    ((Nil) 0)
+    ((Cons h t) (+ 1 (length [a] t))))
+  (prop non-negative [(xs (List Int))] (<= 0 (length [Int] xs))))
+
+(defn sum [] [(xs (List Int))] Int
+  (match xs
+    ((Nil) 0)
+    ((Cons h t) (+ h (sum t))))
+  (prop reflexive [(xs (List Int))] (<= (sum xs) (sum xs))))
+
+(defn twice-all [] [(xs (List Int))] (List Int)
+  (match xs
+    ((Nil) (Nil [Int]))
+    ((Cons h t) (Cons [Int] (* 2 h) (twice-all t))))
+  (prop keeps-length [(xs (List Int))]
+    (== (length [Int] (twice-all xs)) (length [Int] xs))))
+"#;
+
+    struct IndFix {
+        store: Store,
+        goal: String,
+        prop: Prop,
+        cands: Vec<(String, usize, bool)>,
+        ctors: Vec<(String, Vec<Ty>)>,
+        dhash: String,
+        dargs: Vec<Ty>,
+        ind_sort: String,
+    }
+
+    /// The `twice-all.keeps-length` goal, its admissible lemma set (with the
+    /// out-of-footprint `sum` lemma hinted in), and the datatype data structural
+    /// induction needs.
+    fn ind_fixture() -> IndFix {
+        ind_fixture_for("twice-all")
+    }
+
+    /// As `ind_fixture`, for a named definition's property 0. `length` is the
+    /// goal to pick when a test needs structural induction to reach a subgoal
+    /// with NO deterministic-instantiation composition over the binder, so the
+    /// #211 probe is the only preview that can fire.
+    fn ind_fixture_for(goal_name: &str) -> IndFix {
+        let store = elaborate_corpus(&[("i.oath".to_string(), IND_SRC.to_string())])
+            .expect("induction corpus elaborates");
+        let h = |n: &str| store.func_by_name.get(n).expect("defined").hash.clone();
+        let (length, orphan, goal) = (h("length"), h("sum"), h(goal_name));
+        let proven: BTreeSet<(String, usize)> =
+            [(length, 0), (orphan.clone(), 0)].into_iter().collect();
+        let prop = match store.def_by_hash.get(&goal) {
+            Some(Def::Func { props, .. }) => props[0].clone(),
+            _ => panic!("not a func"),
+        };
+        let mut hints = Hints::new();
+        hints.insert((goal.clone(), 0), vec![(orphan, 0)]);
+        let cands = candidate_lemmas(&store, &goal, 0, &prop, &proven, &hints);
+        assert!(cands.iter().any(|c| c.2), "the fixture admits at least one lemma");
+        let (dhash, dargs) = match &prop.binders[0] {
+            Ty::Data { hash, args } => (hash.clone(), args.clone()),
+            t => panic!("binder 0 is a datatype, got {:?}", t),
+        };
+        let ctors = store.data_by_hash.get(&dhash).expect("datatype").ctors.clone();
+        let ind_sort = {
+            let mut sc = Sorts::default();
+            sort_of(&store, &prop.binders[0], &mut sc)
+        };
+        IndFix { store, goal, prop, cands, ctors, dhash, dargs, ind_sort }
+    }
+
+    impl IndFix {
+        /// The subgoal script for constructor index `ci`, with or without the
+        /// lemma block.
+        fn subgoal(&self, ci: usize, include_lemmas: bool) -> String {
+            let (cname, cfields) = &self.ctors[ci];
+            Prover::new(&self.store)
+                .induction_subgoal_script(
+                    &self.goal,
+                    &self.prop,
+                    0,
+                    &self.dhash,
+                    &self.dargs,
+                    cname,
+                    cfields,
+                    &self.ind_sort,
+                    &self.cands,
+                    include_lemmas,
+                )
+                .expect("the subgoal is inside the provable fragment")
+        }
+
+        fn admissible_count(&self) -> usize {
+            self.cands.iter().filter(|c| c.2).count()
+        }
+    }
+
+    /// SPEC §7.2 (#211): the probe script is the full subgoal script with the
+    /// lemma ASSERT lines — and nothing else — removed, for EVERY constructor
+    /// subgoal (the clause says "each", so the base case gets one too).
+    ///
+    /// The lemma block is obtained from `build_lemmas` rather than guessed from
+    /// the diff, so the assertion is "exactly this text disappeared", not "some
+    /// text that looks like asserts disappeared".
+    ///
+    /// FAILS IF: the probe is built from a fresh context without running lemma
+    /// translation (the declaration/axiom stream shrinks, so removal no longer
+    /// reproduces it); if the lemma block is not dropped (asserted non-vacuously
+    /// below); or if anything beyond the lemma asserts is dropped.
+    #[test]
+    fn the_probe_script_is_the_full_script_minus_exactly_the_lemma_asserts() {
+        let f = ind_fixture();
+        assert!(f.ctors.len() >= 2, "the fixture has a base and a recursive constructor");
+
+        // The exact bytes the clause permits dropping.
+        let lem = {
+            let mut cx = Cx::new(&f.store);
+            Prover::new(&f.store).build_lemmas(&mut cx, &f.cands)
+        };
+        assert!(!lem.is_empty(), "the fixture's lemma block is non-empty");
+        let lem_lines: Vec<&str> = lem.lines().collect();
+        assert_eq!(lem_lines.len(), f.admissible_count(), "one assert per admissible lemma");
+        for l in &lem_lines {
+            assert!(l.starts_with("(assert "), "the lemma block is asserts only: {:?}", l);
+        }
+
+        for ci in 0..f.ctors.len() {
+            let ctor = &f.ctors[ci].0;
+            let full = f.subgoal(ci, true);
+            let probe = f.subgoal(ci, false);
+            assert_ne!(full, probe, "{}: the lemma block is actually dropped", ctor);
+            assert_eq!(
+                full.matches(lem.as_str()).count(),
+                1,
+                "{}: the lemma block occurs once in the full script",
+                ctor
+            );
+            assert!(!probe.contains(lem.as_str()), "{}: the probe carries no lemma block", ctor);
+            assert_eq!(
+                full.replacen(lem.as_str(), "", 1),
+                probe,
+                "{}: the probe is the full script with EXACTLY the lemma asserts removed",
+                ctor
+            );
+        }
+    }
+
+    /// SPEC §7.2 (#211): "the field declarations introduced for the constructor,
+    /// and the declaration and defining-equation-axiom streams are emitted
+    /// UNCHANGED ... Shrinking the declaration stream is NOT conformant."
+    ///
+    /// The orphan case is the one that discriminates: `sum` is outside the goal's
+    /// footprint and reaches the script only through a lemma whose assert the
+    /// probe drops, so its declaration AND its defining-equation axiom must
+    /// survive the drop.
+    ///
+    /// FAILS IF: the probe re-derives its declarations from the goal's own
+    /// footprint instead of running lemma translation for its side effects.
+    #[test]
+    fn the_probe_keeps_declarations_an_omitted_lemma_introduced() {
+        let f = ind_fixture();
+        let orphan = f.store.func_by_name.get("sum").expect("defined").hash.clone();
+        assert!(
+            f.cands.iter().any(|c| c.0 == orphan && c.1 == 0 && c.2),
+            "the fixture really does admit the out-of-footprint lemma"
+        );
+        let ci = f.ctors.iter().position(|(c, _)| c == "Cons").expect("Cons");
+        let full = f.subgoal(ci, true);
+        let probe = f.subgoal(ci, false);
+
+        let lines = |s: &str, pfx: &str| -> Vec<String> {
+            s.lines().filter(|l| l.starts_with(pfx)).map(|l| l.to_string()).collect()
+        };
+        assert_eq!(
+            lines(&full, "(declare-"),
+            lines(&probe, "(declare-"),
+            "the declaration stream is byte-identical, orphans included"
+        );
+
+        // The orphan is genuinely present, by name, in the probe's declaration
+        // stream and in its axiom stream — not merely "the streams match".
+        let orphan_decls: Vec<String> =
+            lines(&probe, "(declare-fun").into_iter().filter(|l| l.contains("sum")).collect();
+        assert_eq!(
+            orphan_decls.len(),
+            1,
+            "the out-of-footprint definition is declared in the probe: {:?}",
+            lines(&probe, "(declare-")
+        );
+        let sym = orphan_decls[0]
+            .split_whitespace()
+            .nth(1)
+            .expect("a declare-fun names its symbol")
+            .to_string();
+        let orphan_axioms: Vec<String> = probe
+            .lines()
+            .filter(|l| l.starts_with("(assert (forall") && l.contains(&sym))
+            .map(|l| l.to_string())
+            .collect();
+        // `>= 1` rather than `== 1`: when the lemma block is PRESENT the lemma
+        // itself is also a `(assert (forall …))` over this symbol, and this
+        // assertion is about the AXIOM surviving, not about that coincidence.
+        assert!(
+            !orphan_axioms.is_empty(),
+            "the orphan's defining-equation axiom survives the drop, symbol {:?}",
+            sym
+        );
+    }
+
+    /// SPEC §7.2 (#211): "The induction-hypothesis assert ... emitted UNCHANGED."
+    /// The recursive constructor's subgoal carries a hypothesis; the base case's
+    /// does not — so the hypothesis is a property of the constructor, not of the
+    /// lemma block, and dropping the lemmas must not disturb it.
+    ///
+    /// FAILS IF: the probe omits the induction hypothesis (the recursive
+    /// constructor's probe would then have no more asserts than the base case's),
+    /// or asserts it over the wrong term.
+    #[test]
+    fn the_probe_keeps_the_induction_hypothesis() {
+        let f = ind_fixture();
+        let nil = f.ctors.iter().position(|(c, _)| c == "Nil").expect("Nil");
+        let cons = f.ctors.iter().position(|(c, _)| c == "Cons").expect("Cons");
+        let nil_probe = f.subgoal(nil, false);
+        let cons_probe = f.subgoal(cons, false);
+
+        // The hypothesis is the property at the RECURSIVE FIELD (`f1`), and it is
+        // not the negated subgoal.
+        let ih: Vec<&str> = cons_probe
+            .lines()
+            .filter(|l| l.starts_with("(assert ") && !l.starts_with("(assert (not "))
+            .filter(|l| l.contains(" f1)") || l.contains(" f1 "))
+            .collect();
+        assert_eq!(ih.len(), 1, "the probe carries the hypothesis at the recursive field");
+        assert!(
+            f.subgoal(cons, true).contains(ih[0]),
+            "and it is the same hypothesis the full attempt asserts: {:?}",
+            ih[0]
+        );
+        assert!(
+            !nil_probe.lines().any(|l| l.starts_with("(assert ") && l.contains(" f1")),
+            "the base case has no hypothesis to carry"
+        );
+        assert_eq!(
+            cons_probe.matches("(assert ").count(),
+            nil_probe.matches("(assert ").count() + 1,
+            "exactly one more assert than the base case — the hypothesis"
+        );
+    }
+
+    /// SPEC §7.2 (#211), the OPERATIVE half: the probe is attempted on EACH
+    /// constructor subgoal before the full attempt, at the reduced budget, and
+    /// `unsat` DISCHARGES the subgoal — so the full attempt then does not run,
+    /// while any other result lets it run unchanged.
+    ///
+    /// Stated as a BICONDITIONAL on the probe's own verdict, so the assertion
+    /// holds whatever z3 decides about this corpus and the test cannot pass by
+    /// the probe silently never discharging anything.
+    ///
+    /// FAILS IF: the probe is not attempted for some constructor; it runs at the
+    /// full budget; it runs AFTER the full attempt; its `unsat` does not skip the
+    /// full attempt; or a non-`unsat` probe suppresses it.
+    #[test]
+    fn the_probe_precedes_each_subgoal_and_its_unsat_discharges_it() {
+        if Command::new("z3").arg("--version").output().is_err() {
+            eprintln!("skipping: z3 not on PATH");
+            return;
+        }
+        // `length.non-negative` deliberately: its body applies ONE recursive
+        // function to the induction binder, so there is no `g(f(b))` composition
+        // and the deterministic-instantiation preview cannot fire. Without that
+        // control, "no full attempt ran" would be satisfiable by the OTHER
+        // preview discharging the subgoal, and this test would pass with the
+        // #211 discharge removed (measured: it does).
+        let f = ind_fixture_for("length");
+        let path = std::env::temp_dir().join(format!("oathrs-211-{}.jsonl", std::process::id()));
+        let sink = CostSink::new(Box::new(
+            std::fs::File::create(&path).expect("cost sink file"),
+        ));
+        let prover = Prover::with_cost(&f.store, Some(&sink));
+        // The strategy must not taint on this corpus; if it did, the emission
+        // below would be truncated and the assertions would be read off a
+        // partial run.
+        let verdict = prover.try_induction_binder(&f.goal, 0, &f.prop, 0, &f.cands);
+        assert!(verdict.is_ok(), "no attempt was environmentally invalid: {:?}", verdict);
+
+        let text = std::fs::read_to_string(&path).expect("emission");
+        let _ = std::fs::remove_file(&path);
+        let recs = crate::cost::read_prefix(&text).expect("complete records").records;
+
+        for (cname, _) in &f.ctors {
+            let detail = format!("binder=0,ctor={}", cname);
+            let at = |st: &str| -> Vec<usize> {
+                recs.iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.strategy == st && r.detail == detail)
+                    .map(|(i, _)| i)
+                    .collect()
+            };
+            let probes = at(strategy::LEMMA_FREE_INDUCTION);
+            let fulls = at(strategy::INDUCTION);
+            assert_eq!(probes.len(), 1, "ctor {}: exactly one probe, got {:?}", cname, recs);
+            let probe = &recs[probes[0]];
+            assert_eq!(
+                probe.budget,
+                LEMMA_FREE_Z3_RLIMIT,
+                "ctor {}: the probe runs at the REDUCED budget",
+                cname
+            );
+            if probe.verdict.as_deref() == Some("unsat") {
+                assert!(
+                    fulls.is_empty(),
+                    "ctor {}: an `unsat` probe DISCHARGES the subgoal, so no full attempt runs",
+                    cname
+                );
+            } else {
+                assert_eq!(
+                    fulls.len(),
+                    1,
+                    "ctor {}: a non-`unsat` probe ({:?}) is DISCARDED and the full attempt runs",
+                    cname,
+                    probe.verdict
+                );
+                assert!(probes[0] < fulls[0], "ctor {}: the probe comes FIRST", cname);
+                assert!(
+                    recs[fulls[0]].budget > probe.budget,
+                    "ctor {}: the full attempt runs at the full budget",
+                    cname
+                );
+            }
+        }
+        // Non-vacuity: the loop above really did examine both constructors, and
+        // the probe discharged at least one of them on this corpus — otherwise
+        // the biconditional's first branch is never exercised.
+        assert!(f.ctors.len() >= 2);
+        assert!(
+            !recs.iter().any(|r| r.strategy == strategy::INSTANTIATION),
+            "the control holds: no deterministic-instantiation preview ran, so a skipped \
+             full attempt is attributable to the #211 probe alone: {:?}",
+            recs
+        );
+        assert!(
+            recs.iter().any(|r| r.strategy == strategy::LEMMA_FREE_INDUCTION
+                && r.verdict.as_deref() == Some("unsat")),
+            "the probe discharges at least one subgoal of this corpus: {:?}",
+            recs
+        );
+    }
 }
