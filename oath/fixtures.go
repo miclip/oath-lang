@@ -26,11 +26,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,7 +89,168 @@ func fixtureFilename(name string) string {
 	return b.String()
 }
 
+// THE SOLVER STAMP IS DERIVED FROM THE AMBIENT ENVIRONMENT; THE VERDICTS IT
+// LABELS ARE NOT. `prove/outcomes.json` records proof outcomes read out of store
+// metadata — settled at some earlier time, under whatever z3 was pinned then —
+// and stamps them with whatever `z3 --version` says NOW. Those two facts have
+// independent clocks, so regenerating the tree under a different solver rewrites
+// the pin while every verdict beneath it stays as it was, and the file then
+// asserts a derivation that never happened. SPEC §7.2 makes an outcome a
+// function of (script bytes, solver version, rlimit), which is exactly why that
+// field is load-bearing rather than informational: `oathrs/conformance.sh`
+// settles checks 5-6 by byte oracle UNDER THE PINNED SOLVER, and
+// `TestBridgeSolverPinMatchesFixture` treats this file as the authority.
+//
+// The READER side was already guarded — conformance.sh refuses when the
+// environment disagrees with the ledger. The WRITER was not, so the writer could
+// move the pin and leave the reader agreeing with the moved pin.
+//
+// WHAT THIS GUARD ESTABLISHES, AND WHAT IT CANNOT. It establishes that the
+// recorded pin cannot change without someone naming the solver it is moving to.
+// It does NOT establish that the verdicts were derived under the pin, because
+// nothing records a solver PER VERDICT — `Meta.ProvenProps` is a bare index set,
+// the same shape `MutationCampaign` was added to fix for mutation scores. Until
+// a verdict carries its own solver, this file's `solver` is a whole-ledger claim,
+// and the strongest available check is that the claim stays put.
+//
+// ITS WIDTH, so it is not overread: the pin is read from the OUTPUT TREE, so
+// generating into a fresh directory records whatever is installed and is not
+// guarded at all. That is deliberate rather than an omission — a tree with no
+// ledger is a RECONSTRUCTION, which is how the first pin is ever written and is
+// exactly what `scripts/check-fixture-integrity.py` does on every sweep (it
+// regenerates into a clean temp directory, and already carries
+// `--skip-solver-dependent` for this same reason). So this prevents a
+// regeneration from silently moving an EXISTING pin. It does not stop someone
+// building a tree elsewhere and copying it over `fixtures/`.
+
+// fixtureSolverRepinEnv authorizes MOVING the recorded pin, and it must NAME the
+// solver being moved to rather than being a bare boolean. A boolean is sound
+// while it is typed per-command and false the moment it is exported: one line in
+// a shell profile would disable this guard permanently and invisibly, which is
+// how the canonical-store publication guard's first repair failed. A value that
+// names a version stops matching at the NEXT upgrade, so the guard re-arms
+// itself without anyone remembering to.
+const fixtureSolverRepinEnv = "OATH_FIXTURES_REPIN_SOLVER"
+
+// solverVersionRe requires TWO dots. `Z3` carries a digit in the product name,
+// so a bare digit scan reads the name as a version and reports `3`.
+var solverVersionRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
+
+// solverVersionNumber is the dotted version inside a solver banner, or "" when
+// the banner carries none. The repin variable accepts this short spelling as
+// well as the full banner, because the full banner is what gets compared and the
+// number is what a person types.
+func solverVersionNumber(banner string) string { return solverVersionRe.FindString(banner) }
+
+// probeSolverVersion is the banner reported by z3 on PATH, or "" when z3 is
+// absent or not runnable. ABSENT is deliberately not an accepted stamp over an
+// existing pin: writing `unknown` there would ERASE the authority conformance
+// reads, which is worse than recording the wrong version, because nothing
+// downstream can then disagree with anything.
+func probeSolverVersion() string {
+	out, err := exec.Command("z3", "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// fixtureSolverPin is the solver the ledger at outdir already records, or "" if
+// there is no ledger there yet.
+//
+// A MALFORMED ledger is an ERROR, not an absent pin. Returning "" for a file
+// that exists but will not parse would disable the guard on exactly the tree
+// that most needs it, and the refusal would look like a fresh generation.
+func fixtureSolverPin(outdir string) (string, error) {
+	p := filepath.Join(outdir, "prove", "outcomes.json")
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var doc struct {
+		Solver string `json:"solver"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("%s: %w — the recorded solver pin is unreadable, so the stamp "+
+			"about to be written cannot be checked against it", p, err)
+	}
+	return doc.Solver, nil
+}
+
+// vetSolverStamp decides what may be stamped, given the pin the ledger already
+// carries, the solver found on PATH, and the repin authorization.
+//
+// A PURE FUNCTION so every outcome is asserted by name. The decision is small
+// and its branches are the whole claim; leaving it inline would make the
+// interesting cases reachable only by arranging a filesystem and a PATH.
+func vetSolverStamp(pinned, found, repin string) (string, error) {
+	repin = strings.TrimSpace(repin)
+	switch {
+	case pinned == "":
+		// Nothing to protect. A tree with no ledger records whatever derived it —
+		// which is how the first pin ever got written — and `unknown` is honest
+		// there in a way it is not once a pin exists.
+		if found == "" {
+			return "unknown", nil
+		}
+		return found, nil
+	case found == "":
+		return "", fmt.Errorf("refusing to regenerate the proof ledger: it records verdicts settled "+
+			"under %q, and z3 is not runnable here, so the stamp would become \"unknown\" and "+
+			"erase the pin that `oathrs/conformance.sh` and the bridge byte tests read as "+
+			"authority. Install the pinned solver and re-run", pinned)
+	case found == pinned:
+		return found, nil
+	case repin == found || (repin != "" && repin == solverVersionNumber(found)):
+		return found, nil
+	case repin != "":
+		return "", fmt.Errorf("%s is set to %q but z3 on PATH reports %q — the authorization must "+
+			"name the solver it is moving the pin TO, so a value left over from an earlier "+
+			"upgrade cannot wave a later one through", fixtureSolverRepinEnv, repin, found)
+	default:
+		return "", fmt.Errorf("refusing to regenerate the proof ledger: its verdicts were settled "+
+			"under %q but z3 on PATH is %q. A proof outcome is a function of (script bytes, "+
+			"solver version, rlimit) (SPEC §7.2), and the verdicts are READ from store "+
+			"metadata rather than re-derived here — so stamping this solver would claim a "+
+			"derivation that never happened. Put the pinned solver first on PATH and re-run; "+
+			"or, if the corpus has already been re-derived under the new solver and this is a "+
+			"deliberate re-pin, re-run with %s=%s", pinned, found, fixtureSolverRepinEnv,
+			repinHint(found))
+	}
+}
+
+// repinHint is the value a person should paste, preferring the short version
+// number and falling back to the whole banner when the banner carries no
+// recognisable version.
+func repinHint(found string) string {
+	if v := solverVersionNumber(found); v != "" {
+		return v
+	}
+	return fmt.Sprintf("%q", found)
+}
+
+// fixtureSolverStamp is the one seam that decides this tree's solver field.
+func fixtureSolverStamp(outdir string) (string, error) {
+	pinned, err := fixtureSolverPin(outdir)
+	if err != nil {
+		return "", err
+	}
+	return vetSolverStamp(pinned, probeSolverVersion(), os.Getenv(fixtureSolverRepinEnv))
+}
+
 func apiFixtures(st *Store, outdir string) (string, error) {
+	// CHECKED BEFORE ANYTHING IS WRITTEN. `write` lands each file as it goes, so
+	// a refusal raised where the stamp is finally emitted — two thirds of the way
+	// down — would leave a half-regenerated tree behind, and `make fixtures` then
+	// copies the ledger onward to website/lib/. The guard is only honest while
+	// the tree is still untouched.
+	solver, err := fixtureSolverStamp(outdir)
+	if err != nil {
+		return "", err
+	}
 	var log strings.Builder
 	write := func(rel string, data []byte) error {
 		p := filepath.Join(outdir, rel)
@@ -221,10 +384,6 @@ func apiFixtures(st *Store, outdir string) (string, error) {
 	}
 	fmt.Fprintf(&log, "verify/: %d definitions with properties\n", verifyCount)
 
-	solver := "unknown"
-	if out, err := exec.Command("z3", "--version").Output(); err == nil {
-		solver = strings.TrimSpace(string(out))
-	}
 	proveDoc := map[string]any{"kernel": kernelVersion, "solver": solver, "definitions": outcomes}
 	pb, _ := json.MarshalIndent(proveDoc, "", "  ")
 	if err := write(filepath.Join("prove", "outcomes.json"), pb); err != nil {

@@ -377,6 +377,13 @@ small-order:
 	@grep -A 20 '^var smallOrderEncodings' oath/envelope.go | grep '^	{0x' | sed 's/ \/\/ order [0-9]*//' | sort > /tmp/oath-soe-b.txt
 	@diff /tmp/oath-soe-a.txt /tmp/oath-soe-b.txt && echo "small-order blocklist reproduces from the derivation"
 
+# REFUSES when `z3 --version` disagrees with the solver already recorded in
+# fixtures/prove/outcomes.json. The verdicts in that file are READ from store
+# metadata, never re-derived here, so a regeneration under a different solver
+# would relabel them with one that never produced them — and both
+# oathrs/conformance.sh and the bridge byte tests read that field as authority.
+# The refusal names the authorization to re-pin after a deliberate re-derivation;
+# oath/fixtures.go carries the reasoning and what the guard does NOT establish.
 fixtures: build
 	@$(OATH) fixtures fixtures
 	@cp fixtures/prove/outcomes.json website/lib/outcomes.json
