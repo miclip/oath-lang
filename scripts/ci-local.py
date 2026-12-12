@@ -72,7 +72,7 @@ RUN: set[tuple[str, str]] = {
     ("conformance", "cloud build stays compilable", "a8e480713521"),
     ("conformance", "Postgres + GCS integration tests", "3d70b5e119a4"),
     ("conformance", "build", "824452667570"),
-    ("conformance", "unit tests", "230135e255a8"),
+    ("conformance", "unit tests", "a9c8a733810a"),
     ("conformance", "fingerprint instrument check (#139)", "58a5a527a296"),
     # READ-ONLY: it generates the whole fixture tree into a CLEAN TEMP DIR and
     # compares; nothing under fixtures/ is written, so this is RUN and not

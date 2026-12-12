@@ -53,12 +53,8 @@ import (
 var nonDiscriminating = map[string]bool{
 	"04241aba6e93#4": true, // webhook/never-leaks-a-body  (176 mutants)
 	"11dc5883ba4a#2": true, // gh-record/never-empty  (201 mutants)
-	"16ba49acd70c#4": true, // gh-field/past-the-end-is-empty  (3 mutants)
 	"16d57ea2081f#0": true, // str-nub/nothing-in-nothing-out  (4 mutants)
 	"16d57ea2081f#1": true, // str-nub/it-never-grows  (4 mutants)
-	"3a8dba7ca427#4": true, // gh-line-ok/a-blank-line-is-refused  (9 mutants)
-	"3b04f218be82#0": true, // gh-counts/an-empty-log-changes-nothing  (9 mutants)
-	"7bf00db3bddb#0": true, // gh-refusal/the-headline-count-matches-the-listing  (141 mutants)
 	"82a31da3b637#0": true, // gh-dedup/nothing-in-nothing-out  (8 mutants)
 	"82a31da3b637#1": true, // gh-dedup/it-never-grows  (8 mutants)
 	"8a059a2f7b56#0": true, // set-inter/empty-left  (1 mutants)
@@ -72,9 +68,6 @@ var nonDiscriminating = map[string]bool{
 	"d497b8473178#2": true, // hmac-kat-rfc4231-2/length-mismatch-is-not-equal  (288 mutants)
 	"e102d9df757d#1": true, // gh-report-main/the-answer-is-always-one-of-three  (89 mutants)
 	"e84c7faa721c#0": true, // json-string-value/no-quote  (9 mutants)
-	"ea6b2442b4cb#1": true, // gh-group-labels/nothing-in-nothing-out  (2 mutants)
-	"eddf3a14cdda#1": true, // gh-refused-lines/a-clean-log-lists-nothing  (11 mutants)
-	"ef4ac723d36c#2": true, // secret-tail/empty-maps-to-empty  (10 mutants)
 	"f397905be1c1#0": true, // no-field-can-inject/tab-cannot-inject  (147 mutants)
 	"f397905be1c1#1": true, // no-field-can-inject/newline-cannot-inject  (147 mutants)
 	"f397905be1c1#2": true, // no-field-can-inject/carriage-return-cannot-inject  (147 mutants)
@@ -228,13 +221,38 @@ func TestNonDiscriminatingRatchet(t *testing.T) {
 			added = append(added, fmt.Sprintf("%s (%s/%s)", r.key, r.name, r.prop))
 		}
 	}
+	// A LISTED KEY LEAVES `live` FOR TWO REASONS, AND THEY ARE NOT THE SAME
+	// FINDING. It may now refute a mutant — the ratchet tightening, which is
+	// what this check was built to notice. Or the property became PROVEN, in
+	// which case it refutes exactly as little as before and merely stopped
+	// being eligible: `live` skips proven rows on purpose, because reach is a
+	// fact about the GENERATOR and a proof covers what generation cannot
+	// reach. Both call for removing the entry, so the ACTION was always right
+	// — but one message for both reported a generator improvement that had not
+	// happened, which is an implementation state dressed as a semantic one.
+	stillNever := map[string]bool{}
+	for _, r := range never {
+		stillNever[r.key] = true
+	}
+	var nowProven []string
 	for k := range nonDiscriminating {
-		if !live[k] {
+		if live[k] {
+			continue
+		}
+		if stillNever[k] {
+			nowProven = append(nowProven, k)
+		} else {
 			gone = append(gone, k)
 		}
 	}
 	sort.Strings(added)
 	sort.Strings(gone)
+	sort.Strings(nowProven)
+	if len(nowProven) > 0 {
+		t.Errorf("these are now PROVEN and still refute nothing, so they are no longer "+
+			"eligible for this list (it tracks UNPROVEN never-killers only) — remove them:\n  %v",
+			nowProven)
+	}
 	if len(added) > 0 {
 		t.Errorf("NEW propert%s distinguishing no mutant of its subject:\n  %v\n"+
 			"Read it before listing it: it may be redundant with a sibling, a witness over a "+

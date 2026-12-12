@@ -897,12 +897,12 @@
       "name": "gh-counts",
       "hash": "3b04f218be8200e0e72548a0e3473292a91d549e2a00e6ded1456b0fa216168e",
       "level": "tested",
-      "proven_count": 0,
+      "proven_count": 2,
       "prop_count": 6,
       "props": [
         {
           "name": "an-empty-log-changes-nothing",
-          "proven": false
+          "proven": true
         },
         {
           "name": "every-group-is-present",
@@ -910,7 +910,7 @@
         },
         {
           "name": "one-line-counts-one",
-          "proven": false
+          "proven": true
         },
         {
           "name": "the-same-group-twice-counts-two",
@@ -1000,28 +1000,28 @@
       "name": "gh-field",
       "hash": "16ba49acd70c9841199d62d9528c5af51a5ccef2000b8d80ec473cb90f9cbc26",
       "level": "tested",
-      "proven_count": 0,
+      "proven_count": 5,
       "prop_count": 6,
       "props": [
         {
           "name": "the-tag-is-field-zero",
-          "proven": false
+          "proven": true
         },
         {
           "name": "the-delivery-is-field-one",
-          "proven": false
+          "proven": true
         },
         {
           "name": "the-event-is-field-two",
-          "proven": false
+          "proven": true
         },
         {
           "name": "the-repository-is-field-three",
-          "proven": false
+          "proven": true
         },
         {
           "name": "past-the-end-is-empty",
-          "proven": false
+          "proven": true
         },
         {
           "name": "it-reads-the-receivers-columns",
@@ -1033,12 +1033,12 @@
       "name": "gh-group",
       "hash": "f79b014981808066b1b1620a3fd5c37058d0c153a2ec8ba604a53da98c35a0af",
       "level": "tested",
-      "proven_count": 0,
+      "proven_count": 2,
       "prop_count": 4,
       "props": [
         {
           "name": "it-is-repository-then-event",
-          "proven": false
+          "proven": true
         },
         {
           "name": "it-reads-the-receivers-record",
@@ -1050,24 +1050,24 @@
         },
         {
           "name": "it-separates-two-repositories",
-          "proven": false
+          "proven": true
         }
       ]
     },
     {
       "name": "gh-group-labels",
       "hash": "ea6b2442b4cbaab21954cee2272a29a2260919001cf7a1d26999cfbb1964c819",
-      "level": "tested",
-      "proven_count": 0,
+      "level": "proven",
+      "proven_count": 2,
       "prop_count": 2,
       "props": [
         {
           "name": "it-preserves-length",
-          "proven": false
+          "proven": true
         },
         {
           "name": "nothing-in-nothing-out",
-          "proven": false
+          "proven": true
         }
       ]
     },
@@ -1126,7 +1126,7 @@
       "name": "gh-line-ok",
       "hash": "3a8dba7ca427aa597ec4133bf4f68888377f9452990efa596e23ca064ef2743d",
       "level": "tested",
-      "proven_count": 0,
+      "proven_count": 2,
       "prop_count": 6,
       "props": [
         {
@@ -1147,11 +1147,11 @@
         },
         {
           "name": "a-blank-line-is-refused",
-          "proven": false
+          "proven": true
         },
         {
           "name": "a-foreign-tag-is-refused",
-          "proven": false
+          "proven": true
         }
       ]
     },
@@ -1204,34 +1204,34 @@
     {
       "name": "gh-refusal",
       "hash": "7bf00db3bddb77e4678e06fd8fb140d8104d6220738c45dd76556e989d2c1748",
-      "level": "tested",
-      "proven_count": 0,
+      "level": "proven",
+      "proven_count": 2,
       "prop_count": 2,
       "props": [
         {
           "name": "the-headline-count-matches-the-listing",
-          "proven": false
+          "proven": true
         },
         {
           "name": "it-names-the-refusal",
-          "proven": false
+          "proven": true
         }
       ]
     },
     {
       "name": "gh-refused-lines",
       "hash": "eddf3a14cdda737035afad855ba526b02972eede45223d63cfe0bf4eff28d0a0",
-      "level": "tested",
-      "proven_count": 0,
+      "level": "proven",
+      "proven_count": 2,
       "prop_count": 2,
       "props": [
         {
           "name": "it-lists-exactly-the-rejected",
-          "proven": false
+          "proven": true
         },
         {
           "name": "a-clean-log-lists-nothing",
-          "proven": false
+          "proven": true
         }
       ]
     },
@@ -1239,32 +1239,32 @@
       "name": "gh-rejected",
       "hash": "c4b7c07fb87e4e8a25a9c6bc7fca61a216abccfebd16d11269966d54732cf164",
       "level": "tested",
-      "proven_count": 0,
+      "proven_count": 6,
       "prop_count": 7,
       "props": [
         {
           "name": "nothing-rejects-nothing",
-          "proven": false
+          "proven": true
         },
         {
           "name": "it-is-never-negative",
-          "proven": false
+          "proven": true
         },
         {
           "name": "it-is-bounded-by-the-line-count",
-          "proven": false
+          "proven": true
         },
         {
           "name": "the-cons-ledger",
-          "proven": false
+          "proven": true
         },
         {
           "name": "one-bad-line-is-enough",
-          "proven": false
+          "proven": true
         },
         {
           "name": "a-bad-line-deeper-in-is-enough",
-          "proven": false
+          "proven": true
         },
         {
           "name": "zero-rejected-means-every-line-passed",
@@ -1439,13 +1439,13 @@
     {
       "name": "gh-spec-secret",
       "hash": "0129592f5b01451d844ee302c57ced93ae6d149cee1cda52c09a953e4a8a52a6",
-      "level": "tested",
-      "proven_count": 0,
+      "level": "proven",
+      "proven_count": 1,
       "prop_count": 1,
       "props": [
         {
           "name": "is-usable",
-          "proven": false
+          "proven": true
         }
       ]
     },
@@ -3775,21 +3775,21 @@
     {
       "name": "secret-tail",
       "hash": "ef4ac723d36cb61a03c580d7a1fcaee0321abd6acea6b7946da9181b6128c8e5",
-      "level": "tested",
-      "proven_count": 0,
+      "level": "proven",
+      "proven_count": 3,
       "prop_count": 3,
       "props": [
         {
           "name": "lands-in-the-allowed-alphabet",
-          "proven": false
+          "proven": true
         },
         {
           "name": "preserves-length",
-          "proven": false
+          "proven": true
         },
         {
           "name": "empty-maps-to-empty",
-          "proven": false
+          "proven": true
         }
       ]
     },

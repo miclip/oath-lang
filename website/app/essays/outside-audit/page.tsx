@@ -29,8 +29,8 @@ export default function OutsideAudit() {
       <p>
         The strongest evidence is real. The current <code>fixtures/prove/outcomes.json</code>{" "}
         ledger says kernel <code>oath-kernel/0.7</code>, Z3 4.16.0, 249 definitions with
-        properties, 688 properties, 522 proven properties, and 193 fully proven
-        definitions. It also keeps 52 tested definitions and 3 falsified definitions in
+        properties, 688 properties, 549 proven properties, and 198 fully proven
+        definitions. It also keeps 47 tested definitions and 3 falsified definitions in
         view. That is a serious artifact, and the site’s browsable corpus data is copied
         from that ledger rather than maintained as a parallel claim.
       </p>
