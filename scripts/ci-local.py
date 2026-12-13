@@ -76,8 +76,11 @@ RUN: set[tuple[str, str]] = {
     ("conformance", "fingerprint instrument check (#139)", "58a5a527a296"),
     # READ-ONLY: it generates the whole fixture tree into a CLEAN TEMP DIR and
     # compares; nothing under fixtures/ is written, so this is RUN and not
-    # MUTATES. Contrast `make fixtures`, which writes verdicts back into
-    # codebase/ and is exactly what must not run from a sweep.
+    # MUTATES. Contrast `make fixtures`, which REWRITES the committed fixtures/
+    # tree and website/lib/outcomes.json in place — it writes nothing back into
+    # codebase/ (TestFixturesDoesNotMutateTheStore pins that; proving more is
+    # `make prove`'s job), but overwriting the committed artefacts a sweep is
+    # comparing against is exactly what must not run from a sweep.
     ("conformance", "committed fixtures are exactly their generators' output (#195)", "23c93ff956ef"),
     # #98 exclusion-scoped campaign. Prover-free and read-only: it validates the
     # artefact, re-derives the partition and runs the pin. Runnable here, and it

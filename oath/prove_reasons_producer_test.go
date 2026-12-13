@@ -50,8 +50,11 @@ package main
 //
 // IT WRITES NOTHING. The store is opened read-only through the filesystem
 // backend, proofs run through proveOne directly rather than apiProve, and no
-// verdict is stored. `oath fixtures` and `make verify` both mutate codebase/;
-// this must not, or the corpus would move underneath the measurement.
+// verdict is stored. `make prove` and `make verify` both mutate codebase/ — the
+// first writes verdicts into meta, the second appends journal entries even at
+// unchanged hashes — and this must not, or the corpus would move underneath the
+// measurement. (`oath fixtures` does not mutate it either, despite long-standing
+// guidance to the contrary; TestFixturesDoesNotMutateTheStore pins that.)
 //
 //	cd oath && OATH_CENSUS_OUT=/tmp/census.json go test -run TestCorpusCensus -count=1
 //	cd oath && OATH_PROVE_RLIMIT=4000000 OATH_SWEEP_OUT=/tmp/sweep.jsonl \

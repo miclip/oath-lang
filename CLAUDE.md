@@ -1049,7 +1049,8 @@ work; nothing depends on it immediately.
   termination (lexicographic), confinement (closure-tracking), spec strength
   (mutation + justified waivers), provenance (append-only tamper-evident
   journal, authenticated principals on the HTTP store).
-- The fully-PROVEN count is DERIVED and climbs whenever fixtures regenerate, so
+- The fully-PROVEN count is DERIVED and climbs whenever a PROVE run banks more
+  (a regeneration then reflects it; regenerating does not itself prove), so
   it is not written here: `fixtures/prove/outcomes.json` is the authority, and
   `check-doc-numbers` holds the prose that quotes it to that authority. What the
   population CONTAINS is stable and worth naming: insertion sort 7/7,
@@ -1062,17 +1063,36 @@ work; nothing depends on it immediately.
   facts (seeds derive from hashes) — never carry them across identity
   changes; `oath migrate-encoding` drops them by design. A fixture is only
   evidence once you know it was regenerated under the current identity.
-- KEY OPERATIONAL FACT: **`oath fixtures` is NOT read-only.** It writes proof
-  verdicts back into `codebase/` (meta/*, log.jsonl), so the next regeneration
-  reads them and proves MORE. Counts climb run over run — 123 → 126 → 130 in one
-  session — and `check-doc-numbers` starts failing on prose that was correct when
-  written. Regenerating fixtures is therefore never a safe reflex when a gate is
-  red: it mutates the thing being measured. If `check-fixture-integrity` fails,
-  first check `git status codebase/`; if it is dirty, the drift is yours. Restore
-  with `git checkout codebase/ fixtures/` rather than regenerating again. When a
-  regeneration IS intended, commit `codebase/` and `fixtures/` together — a commit
-  with one and not the other leaves them disagreeing, which is exactly the drift
-  the gate exists to catch.
+- KEY OPERATIONAL FACT: **`make prove` — and `make check`, which is `verify
+  prove` — WRITE PROOF VERDICTS BACK into `codebase/`** (meta/*, log.jsonl), so
+  the next run reads them and proves MORE. Counts climb run over run, and
+  `check-doc-numbers` starts failing on prose that was correct when written.
+  Proving is therefore never a safe reflex when a gate is red: it mutates the
+  thing being measured.
+  **`oath fixtures` IS NOT IN THAT CLASS, and this bullet asserted for a long
+  time that it was.** It DERIVES `fixtures/` from whatever the store already
+  holds and writes nothing back — `TestFixturesDoesNotMutateTheStore` is the
+  authority, and it exists because nothing here was checkable. Proving more is
+  `apiProve`'s job; the two were one command once and this sentence outlived the
+  split. What regeneration DOES rewrite is the committed `fixtures/` tree and
+  `website/lib/outcomes.json`, which is its own reason not to reach for it when a
+  gate is red, and a different reason from the one that was written here.
+  So if `check-fixture-integrity` fails, check `git status codebase/` first —
+  **and read what the read-only result does and does not license. It is a
+  NEGATIVE: regenerating put nothing there. It does NOT name what did**, because
+  many commands write to that store (`prove`, `verify`, `put`, `mutate`, `waive`,
+  the migrations), and naming two of them would be the enumerated-population
+  mistake this file warns about everywhere else. READ `git diff HEAD --
+  codebase/`; restore by the reset rules under "Working in this repo"
+  (`git checkout HEAD --`, after reading, since not everything under `codebase/`
+  is regenerable).
+  **When the STORE has moved, commit `codebase/` and `fixtures/` together** — a
+  commit with one and not the other leaves them disagreeing, which is exactly the
+  drift the gate exists to catch. Note the converse is NOT that drift and the
+  unconditional phrasing used to imply it was: a regeneration can legitimately
+  change `fixtures/` and `website/lib/outcomes.json` with the store untouched —
+  after a generator edit, for instance — and there is no `codebase/` change to
+  commit alongside it.
 
 ## The live registry (#14, closed)
 
@@ -1960,7 +1980,8 @@ milestone shipped a SUBSET of an issue that remains open.
   both by someone who had just been red on CI for exactly this. Replacing recall
   with a one-line grep then failed three more times for UNRELATED reasons — it
   matched commands inside prose comments (recommending `make fixtures`, which
-  WRITES VERDICTS BACK); it dropped the `OATHRS_CONFORMANCE_PROVE=oracle` prefix,
+  REWRITES THE COMMITTED FIXTURE TREE); it dropped the
+  `OATHRS_CONFORMANCE_PROVE=oracle` prefix,
   turning the two-minute push gate into the NINE-HOUR scheduled job; and it saw
   only `make` lines, silently omitting the Go and Rust test steps. **A regex over
   YAML is not a parse, and each repair was correct about the previous defect and
@@ -1983,10 +2004,12 @@ milestone shipped a SUBSET of an issue that remains open.
   the list is not:
 
     - **Some CI steps MUTATE locally.** `make verify` appends to the append-only
-      journal even when nothing changes, `oath fixtures` writes verdicts back,
-      and `make check` is `verify prove` — not a sweep. CI runs these against an
-      ephemeral checkout where that is harmless. Here it is not. The `check-*`
-      targets are read-only and safe to run in bulk.
+      journal even when nothing changes; `make prove` writes verdicts back into
+      `codebase/`, and `make check` is `verify prove` — not a sweep. `make
+      fixtures` touches neither, but it REWRITES the committed `fixtures/` tree
+      and `website/lib/outcomes.json`, so it is equally not a sweep step. CI runs
+      these against an ephemeral checkout where all of that is harmless. Here it
+      is not. The `check-*` targets are read-only and safe to run in bulk.
     - **Conformance mode is part of the command, not decoration.**
       `OATHRS_CONFORMANCE_PROVE=oracle ./oathrs/conformance.sh` is the push gate
       (~2 min); the bare invocation is the cold re-derivation (9+ hours).

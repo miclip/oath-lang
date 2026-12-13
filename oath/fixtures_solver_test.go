@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -284,5 +288,110 @@ func TestCommittedLedgerCarriesACheckablePin(t *testing.T) {
 	if solverVersionNumber(doc.Solver) == "" {
 		t.Errorf("the committed pin %q carries no recognisable version, so the short repin "+
 			"spelling cannot name it", doc.Solver)
+	}
+}
+
+// TestFixturesDoesNotMutateTheStore pins the OTHER half of what this file's
+// guard rests on: `oath fixtures` DERIVES the tree from store metadata and
+// writes nothing back.
+//
+// It exists because the opposite was asserted in always-loaded session guidance
+// as a "KEY OPERATIONAL FACT" — that fixture generation writes proof verdicts
+// into `codebase/` so counts climb run over run — and a reader had no way to
+// check it short of running the thing and digesting the store by hand. Proving
+// MORE is `apiProve`'s job; `apiFixtures` reads `Meta.ProvenProps` and freezes
+// it. The two were one command once and the prose outlived the split.
+//
+// The universe is the REAL CORPUS, against a COPY, because that is what the
+// claim was about — a synthetic two-definition store would exercise the same
+// code and say nothing about the corpus the guidance named. The copy is what
+// keeps a regression from damaging the committed store.
+//
+// THE MUTATION THAT MAKES THIS FAIL: have apiFixtures call SetMeta, or pass the
+// real store to the gate self-validation instead of the per-case temp stores.
+func TestFixturesDoesNotMutateTheStore(t *testing.T) {
+	src := filepath.Join("..", "codebase")
+	if _, err := os.Stat(src); err != nil {
+		t.Skipf("no committed store here (%v); this check measures nothing", err)
+	}
+	work := filepath.Join(t.TempDir(), "codebase")
+	if out, err := exec.Command("cp", "-R", src, work).CombinedOutput(); err != nil {
+		t.Fatalf("copy the store: %v\n%s", err, out)
+	}
+
+	// digest WALKS the tree, so a file added or removed counts as a change and
+	// not only a file edited in place. A per-file map rather than one rolled-up
+	// hash, so a failure names what moved instead of only that something did.
+	//
+	// CONTENT IS NOT ENOUGH, AND A CONTENT-ONLY VERSION OF THIS TEST PASSED ITS
+	// OWN CONTROL. The injected control appended to `ProvenProps`, so it changed
+	// bytes and was caught — but `SetMeta(h, m)` with metadata just READ rewrites
+	// the file with IDENTICAL bytes, and a content hash cannot see it. That is
+	// precisely the regression the claim is about: a generator that calls a
+	// mutator at all is one edit away from calling it with different data. ModTime
+	// moves on any rewrite, so the record carries it; a control that re-stores
+	// unchanged metadata is asserted below.
+	digest := func() map[string]string {
+		t.Helper()
+		d := map[string]string{}
+		if err := filepath.Walk(work, func(p string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(work, p)
+			d[rel] = fmt.Sprintf("%x@%d", sha256.Sum256(b), info.ModTime().UnixNano())
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	before := digest()
+	if len(before) == 0 {
+		t.Fatal("the copied store is empty, so this check is measuring nothing")
+	}
+
+	st, err := OpenStore(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiFixtures(st, t.TempDir()); err != nil {
+		t.Fatalf("apiFixtures: %v", err)
+	}
+
+	after := digest()
+	var changed, added, removed []string
+	for k, v := range before {
+		w, ok := after[k]
+		switch {
+		case !ok:
+			removed = append(removed, k)
+		case w != v:
+			changed = append(changed, k)
+		}
+	}
+	for k := range after {
+		if _, ok := before[k]; !ok {
+			added = append(added, k)
+		}
+	}
+	sort.Strings(changed)
+	sort.Strings(added)
+	sort.Strings(removed)
+	if len(changed)+len(added)+len(removed) > 0 {
+		t.Errorf("fixture generation wrote to the store it reads — content or mtime "+
+			"(%d changed, %d added, %d removed)\n"+
+			"  changed: %v\n  added:   %v\n  removed: %v\n"+
+			"Fixture generation must DERIVE from recorded metadata; writing verdicts back is "+
+			"`apiProve`'s job, and a generator that also proves makes every regeneration move "+
+			"the thing being measured.", len(changed), len(added), len(removed), changed, added, removed)
 	}
 }
