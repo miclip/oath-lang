@@ -1997,3 +1997,110 @@ BEFORE classifying the exit status, while the sweep flushes only after `proveOne
 returns — so on every signal kill the file existed and was empty, and the
 signal-specific diagnosis was unreachable in precisely its primary case. The
 right words existed and nothing could reach them.
+
+## z3 5.4.1 measured against the 4.16.0 ledger — three confirmed regressions, the flagship among them
+
+The second candidate evaluated under the two-measurement procedure, and the
+first run where that procedure was followed rather than invented. Release
+`b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85`, measured
+against a ledger that `7911181` had just brought current with its own kernel —
+so unlike the 5.3.1 round there was no nine-month kernel drift hiding inside the
+baseline, and the gain figure needed no retraction.
+
+**The control sweep was run first, and it earned its cost again.** Same kernel,
+same method, same settled lemma state, same 4M budget, z3 the only difference:
+**+7 and −5 out of 681.**
+
+    5.4.1 proves, 4.16.0 does not        4.16.0 proves, 5.4.1 does not
+    ----------------------------------------------------------------------
+    e-div:0   division-identity          config-has-key:1  finds-head
+    e-div:2   shift-by-divisor           gh-group:0        it-is-repository-…
+    e-mod:3   periodic                   gh-spec-secret:0  is-usable
+    gh-line-ok:2 the-old-four-field-…    rot-hl:6          decomposes-in-range
+    rot-h2:0  zero-is-identity           t-insert:0        insert-count-inserted
+    rot-h2:5  periodic-in-length
+    secret-is-usable:5 latin1-is-usable
+
+One further status change is NOT a lost exhibit: `f-scale-inv:0 recovers` goes
+`refuted` → `unknown`. Its `falsified` level is decided by the DETERMINISTIC
+verify pass (54 hash-seeded cases, counterexample `-1.6666666666666667f`), not
+by the solver, so a candidate that merely stops refuting it moves no ledger
+verdict. Reading it as a lost refutation would be the standing mistake — an
+implementation limit reported as a semantic fact — arriving one layer out from
+where the procedure warns about it.
+
+**THE CANDIDATE SET IS DERIVED FROM THE LEDGER, NOT FROM THE A/B DIFF, AND THAT
+DISTINCTION IS WHAT CAUGHT THE FLAGSHIP.** The two derivations are not the same
+set, and the difference is exactly one property:
+
+    A/B diff at 4M        5 properties — 4.16.0 proves them, 5.4.1 does not
+    ledger comparison     6 — those 5, PLUS sort:2
+
+`sort:2 preserves-counts` is `unknown` at 4M under BOTH solvers, because its
+ledger verdict was derived at the normative 400M. So it cancels out of any
+differential taken at the reduced budget and is invisible there:
+
+> **A DIFFERENTIAL AT A REDUCED BUDGET IS BLIND TO EVERY REGRESSION IN A
+> PROPERTY THAT BUDGET DOES NOT SETTLE FOR EITHER SIDE.** Two solvers failing
+> the same goal cheaply look identical, whatever they would do at the budget the
+> ledger actually used.
+
+The A/B sweep remains necessary — it is what disciplines the GAINS, which is the
+direction the 5.3.1 round got wrong — but it is the wrong authority for the
+candidate list. The ledger is. `CLAUDE.md` already specified that derivation and
+now carries the reason; the reason is this property.
+
+The control is also what keeps the gains honest in the other direction: under
+4.16.0, `rot-h2:0` and `secret-is-usable:5` are themselves ledger-proven
+properties that do NOT prove at 4M, so 5.4.1 reaching them inside 4M is a
+conservative gain measured against more than the diff shows.
+
+**Then the normative budget settled all six.** `rlimit=400000000`,
+`z3_memory_mb=0`, `wallcap=3600s`, run 49147932583:
+
+    target             status        caps  pin    wall    verdict
+    ------------------------------------------------------------------
+    config-has-key:1   proven        0     True    151s   not a regression
+    gh-spec-secret:0   unknown       0     True     84s   CONFIRMED REGRESSION
+    gh-group:0         unknown       0     True    153s   CONFIRMED REGRESSION
+    sort:2             unknown       0     True   1895s   CONFIRMED REGRESSION
+    t-insert:0         invalidated   1     True   4591s   indeterminate
+    rot-hl:6           invalidated   2     True   7237s   indeterminate
+
+Three verdicts, not candidates: `unknown` at the normative budget, zero capHits,
+a script matching `fixtures/prove/scripts.txt`, clean exit. Every escape the
+procedure enumerates is closed. The two `invalidated` rows are SPEC §7.2's "no
+valid negative verdict exists" and are NOT losses — they are not measured, and
+`rot-hl:6` reached that state under 5.3.1 as well, at the same wall cap.
+
+`config-has-key:1` is the row worth noticing: a 4M loss that the normative
+budget clears entirely, which is the reduced-budget asymmetry paying out exactly
+as predicted rather than as argued.
+
+**Disposition: stay on 4.16.0.** The count is net +1 at 4M and that is the wrong
+statistic to decide on. What the normative budget shows is three machine-checked
+properties lost, including `sort.preserves-counts` — the 7/7 exhibit
+`CLAUDE.md` names first — and `gh-spec-secret:0`, which takes a definition from
+`proven` to 0/1 eight hours after `7911181` promoted it. The cold-derivation
+cascade makes it worse and remains unmeasured: `sort`'s props 3–6 proved here
+WITH `preserves-counts` recorded as a lemma, and a real upgrade re-derives
+without it.
+
+**THE SAME FLAGSHIP PROPERTY NOW FAILS UNDER TWO CONSECUTIVE CANDIDATE
+SOLVERS.** 5.3.1 and 5.4.1 both return `unknown` on `sort:2` at 400M where
+4.16.0 proves it. One is an incident; two is a property of the upgrade path.
+5.4.1 is strictly worse than 5.3.1 by this measure: same +7 gains, three
+confirmed losses against one. What a session should DO with that is an
+instruction and lives in `CLAUDE.md`, not here — this entry is the evidence it
+rests on, and recording the procedure in both places is how the last four
+superseded copies of things got made.
+
+One gain is bankable WITHOUT any version change, and is separate from the pin
+decision: `bad-reverse:0 involution` proves at 4M under BOTH solvers while the
+ledger records it unproven. NOTHING HERE BANKS IT — no corpus or ledger file is
+touched by this entry, so the property remains unproven in
+`fixtures/prove/outcomes.json` until a `prove` run under the PINNED solver
+records it. And note what banking it would and would not move: `bad-reverse`
+stays a `falsified` exhibit, deliberately, because prop 1
+(`antidistributes-over-append`) is the honest refutation it exists to carry. One
+property would move; the level would not.

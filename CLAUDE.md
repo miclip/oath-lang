@@ -2121,11 +2121,23 @@ settled under ONE pinned version. `.github/workflows/solver-upgrade-probe.yml`
 is the dispatch-only probe; read its header for what it does and does not
 establish. The ORDER is what a session needs here:
 
+  0. **PROBE THE PROPERTIES PREVIOUS CANDIDATES LOST, BEFORE SWEEPING ANYTHING.**
+     Every candidate so far has failed the same one at the normative budget, so
+     this is the cheapest available REFUTATION of a pin flip — one probe job,
+     no corpus sweep, and a confirmed loss there ends the evaluation. `gh` and
+     `docs/milestones.md` are the authority on which properties those are; do
+     not copy the list here, it moves with each round.
   1. sweep the whole corpus at a SMALL budget under the candidate
      (`OATH_SWEEP_ALL=1` with an explicit `OATH_PROVE_RLIMIT`; read-only, writes
      no verdict), and
-  2. dispatch the probe with the candidates THAT sweep derived — the
-     ledger-proven properties it did not prove.
+  2. dispatch the probe with the candidates THAT sweep derived — **the
+     LEDGER-proven properties it did not prove, which is NOT the same set as the
+     A/B diff against the current pin.** A property whose ledger verdict needed
+     more than the sweep's budget is `unknown` under BOTH solvers and cancels out
+     of any differential taken there — so a diff-derived list is blind to a
+     regression in exactly the properties that cost the most to prove. The A/B
+     control still runs: it is what disciplines the GAINS. It is simply not the
+     authority on the candidate list.
 
 **THE TWO DIRECTIONS HAVE DIFFERENT EPISTEMIC STANDING AND MUST NOT BE REPORTED
 ALIKE.** A GAIN at a reduced budget is sound and conservative: the candidate
