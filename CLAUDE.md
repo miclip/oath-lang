@@ -781,6 +781,21 @@ The buckets encode DIFFERENT CLOCKS, not just different priorities:
                               reason is structural. Everything else, including
                               why sharding is the repair and what a witness for
                               it can and cannot be, is ON THE ISSUE
+                              #215 — SPEC §5 states proof retention per
+                              PROPERTY; both kernels enforce it per DEFINITION,
+                              and they AGREE, so no conformance gate sees it.
+                              MEASURED on the committed corpus: of three live
+                              `falsified` definitions, ONE carries a non-refuted
+                              property, and for the other two the readings are
+                              indistinguishable — so the choice rests on a
+                              population of one HERE, which says nothing about
+                              programs generally. TRIGGER IS A QUERY, NOT A
+                              JUDGMENT: a second such definition. The query,
+                              both answers and what each costs are ON THE ISSUE.
+                              NOT forcing — the no-change-required answer
+                              (narrow the sentence, make `apiProve` refuse
+                              instead of write-then-strip) moves no verdict in
+                              the corpus
   no CLOCK at all             (none)
 
 **THE TABLE ABOVE IS THE ONLY PLACE THAT INTRODUCES AN ISSUE AS WORK. Prose
