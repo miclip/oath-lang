@@ -2846,3 +2846,56 @@ No CLI surface (nothing in the dispatch root wires one and §8.6 requires none);
 §8.7 is out of scope, so `recipient_sig` is carried as an opaque member in the
 normative position and nothing interprets it; the Ed25519 is not constant-time
 and says so at the site — everything §8.6 verifies is public data.
+
+## 89. A falsified definition retains no proofs (#215, §5 line 762 / §7.3) — NOT a blind-round finding: both kernels AGREE and the SPEC SENTENCE is the outlier
+
+Every other entry here records a place the specification let two kernels diverge.
+This one records the opposite shape, which is why it is worth an entry at all: the
+two kernels agree byte for byte, every conformance check is green, and the
+normative sentence says something neither of them does. No cross-kernel gate can
+see it, by construction.
+
+§5 states retention at PROPERTY granularity — *"Only a `falsified` property
+removes a proof, because a refutation and a proof of the same property cannot
+both stand."* Three sites enforce it at DEFINITION granularity:
+`oath/verify.go:159` strips `ProvenProps` for any falsified definition,
+`oath/prove_worker.go:675` skips the definition, and `oathrs/src/prove.rs:4493`
+never attempts it.
+
+**The Rust kernel's citation is the interesting half.** Its comment reads
+`// never proved (§7.3: upgrade requires tested)` — but §7.3 conditions the LEVEL
+PROMOTION on a prior level of `tested`; its first sentence, *"`prove` updates
+`Guarantee.proven` ... and `Meta.proven_props` with their indices"*, is
+unconditional. The blind subject read a promotion condition as an attempt
+condition, and arrived at the reference kernel's behaviour through a rule that
+does not say it. Two independent kernels reaching one behaviour is normally the
+strongest evidence this project has; here it is two readings of two different
+sentences, agreeing by coincidence of outcome.
+
+**And the Go kernel already disagrees with itself on scope.** `prove.go:2899`
+excludes a falsified property from the latent-lemma set *per index*, documented as
+deliberately not over-excluding "an unproven sibling that merely SHARES a name
+with a falsified one". Both granularities are live in one file; the
+definition-scoped one wins at retention.
+
+**Measured, not argued.** `bad-reverse` is the identity function with two
+properties: `involution` (index 0, TRUE of the identity) and
+`antidistributes-over-append` (index 1, false, and the sole owner of the
+counterexample). `oath prove bad-reverse` under the pinned z3 4.16.0 writes
+`"proven_props": [0]`; `verifyDef` then clears it, and the Rust kernel derives
+`[]`. So the ledger records that property unproven **by design, not by
+omission** — and `apiProve` has no falsified guard, so the single-def path banks
+a verdict the worker and the Rust kernel would never produce. The store change was
+reverted; the honest reading is that the current rule makes a true,
+machine-checkable property unprovable in principle rather than merely unproven.
+
+§5 carries the precedent against that three paragraphs earlier ("AN `asserted`
+LEVEL REACHED THROUGH INDETERMINACY IS PROVABLE"): excluding a definition on the
+strength of one property's non-`tested` status "would make definitions whose
+properties are unevaluable — the very ones most in need of a proof — unprovable
+in principle". Substitute `falsified` for `indeterminate` and the argument
+transfers unchanged.
+
+The disposition — whether §5's sentence narrows to definition scope or the kernels
+widen to property scope, and what each costs — is on #215. Not restated here: it
+is the part that moves.
