@@ -1941,13 +1941,52 @@ milestone shipped a SUBSET of an issue that remains open.
   any drift. It is a separate gate from `check-doc-numbers`, it is not part of
   `make verify`, and nothing local reminds you — this landed on `main` red for
   exactly that reason after SPEC §14 and `effects.md` were edited.
-- **MOVED A DEFINITION'S HASH? RUN `make playground-assets` AND COMMIT THE
-  RESULT.** `website/public/pgrt/corpus-snapshot.json` mirrors `codebase/` for
-  the browser playground, and `make check-playground-snapshot` fails CI on any
-  drift. Same shape as the rule above and a DIFFERENT trigger: that one fires on
-  editing `docs/`, this one on changing corpus IDENTITY, so a change touching no
+- **CHANGED `codebase/` IN A WAY YOU INTEND TO COMMIT? RUN `make
+  playground-assets` AND COMMIT THE RESULT — but READ `git diff HEAD --
+  codebase/` FIRST, because regenerating BAKES whatever the store currently
+  holds into a committed asset.** A dirty store is not automatically a reason to
+  regenerate: `make verify`'s no-op journal appends are meant to be RESTORED
+  (see the reset rules above), and regenerating before restoring them publishes
+  entries that were never intended. Clean first, then regenerate only what
+  survives. The snapshot gate says exactly this in its own failure message.
+  Order: inspect, restore what should not stand, THEN regenerate.
+
+  `website/public/pgrt/corpus-snapshot.json` mirrors `codebase/` for the browser
+  playground, and `make check-playground-snapshot` fails CI on any drift. Same
+  shape as the rule above and a DIFFERENT trigger: that one fires on editing
+  `docs/`, this one on the STORE's committed content, so a change touching no
   documentation at all can still red the build. Also pushed to `main` red for
   exactly this reason, after #161's guards rehashed four config definitions.
+
+  **THIS TRIGGER READ "MOVED A DEFINITION'S HASH?" AND THAT WAS NARROWER THAN THE
+  GATE IT GUARDS.** `buildSnapshot` serializes `names.json`, `log.jsonl` and
+  EVERY file under `objects/` and `meta/`; the gate calls that generator and
+  compares bytes. So the drift set is every store write, and a hash move is one
+  member of it — banking a verdict moves no hash and drifts the snapshot through
+  `meta/`, and `make verify` drifts it through the JOURNAL alone, at unchanged
+  hashes, which is the case the old wording excluded most confidently.
+  `gen-snapshot.mjs` is the authority on the surface; do not restate its file
+  list here.
+
+  **AND IT HAS A SECOND TRIGGER THAT NO GATE WATCHES: A KERNEL-SOURCE CHANGE.**
+  `playground-assets` also rebuilds `oath.wasm`, the kernel the browser actually
+  downloads, so a corpus write keeps it fresh transitively — but a change
+  touching only `oath/*.go` moves the wasm with nothing to notice. The snapshot
+  gate covers `corpus-snapshot.json` alone, and
+  `check-playground-wasm.mjs` says in its own header that it is NOT a freshness
+  check: it is green over a months-old binary that still agrees with the
+  reference on what the corpus exercises. The build is deterministic
+  (`-trimpath -buildvcs=false`), so a rebuild is the test. This is not theory —
+  `4147d50` changed `oath/fixtures.go` and shipped a stale served kernel until
+  the next corpus write regenerated it.
+
+  **AND NOTE WHERE THE DEFECT WAS: THE CODE AVOIDED IT AND THE GUIDANCE POINTING
+  AT THE CODE REPRODUCED IT.** The generator is exported precisely so the check
+  cannot re-implement the comparison, and its comment says a hand-written
+  checker would have compared "the fields its author remembered — here, that
+  would have been names.json". The trigger above then named identity, which is
+  that same remembered field wearing the claim's vocabulary. A gate derived from
+  the structural owner does not protect a TRIGGER written from recall.
 
   **DO NOT ENUMERATE THE GATE SET FROM MEMORY OR BY GREP. RUN `make ci-local`.**
   It derives the gates from the workflow's `pull_request` triggers, classifies
