@@ -2208,6 +2208,15 @@ confirms the old set and silently misses the new one. The register is correct to
 dispatch AS STEP 0 and wrong anywhere else; the workflow's own comment is the
 authority on which is which.
 
+**AND THE PROBE'S JOB CONCLUSION IS NOT ITS VERDICT — READ THE VERDICT LINE.** A
+CONFIRMED REGRESSION leaves the job GREEN, deliberately: `exit 1` is reserved
+for `refuted`, because failing a job on a regression would conflate *the
+instrument broke* with *the measurement found something*. So a run whose jobs
+all say `success` may carry any verdict at all, and the `::warning::` is the only
+signal at run level. Read each job's `status=… caps=… pin_match=…` line and the
+verdict beneath it; a summary built from conclusions reports a clean probe over
+a confirmed loss, which has already nearly happened once.
+
 **ONLY `unknown` IS A VALID NEGATIVE.** `invalidated` is SPEC §7.2's "no valid
 negative verdict exists", a capHit is a host fact, a signal death is the runner,
 and `refuted` on a ledger-proven property is a DISAGREEMENT ABOUT TRUTH rather

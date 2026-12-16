@@ -2117,3 +2117,100 @@ entry 89 carries the measurement.
 What stands unchanged is the rest: were it bankable, `bad-reverse` would stay a
 `falsified` exhibit, because prop 1 (`antidistributes-over-append`) is the honest
 refutation it exists to carry. One property would move; the level would not.
+
+## z3 5.5.0 recovers the flagship and still fails rung 0 — and the instrument lied twice before the measurement did anything wrong
+
+First candidate evaluated under the flip criterion rather than on judgement, and
+the first to be refuted at step 0 alone: three probe jobs, no corpus sweep, 24
+seconds to 138 seconds each. The whole evaluation cost less than one goal of the
+5.4.1 round.
+
+    property                            status    caps  pin   wall   verdict
+    ---------------------------------------------------------------------------
+    sort:2            preserves-counts  proven    0     True     6s  not a regression
+    gh-spec-secret:0  is-usable         proven    0     True     2s  not a regression
+    gh-group:0        it-is-repository- unknown   0     True   138s  CONFIRMED REGRESSION
+                      then-event
+
+**`sort.preserves-counts` PROVES IN SIX SECONDS.** Both 5.3.1 and 5.4.1 returned
+`unknown` on it at the full 400M. The 5.4.1 entry called that "a property of the
+upgrade path" rather than an incident, and this retires the general form of that
+claim: it was a property of two consecutive versions. What survives is the
+narrower, still useful statement — the flagship is the property most sensitive to
+a version change, in both directions.
+
+**Disposition: the pin stays at 4.16.0.** `gh-group:0` is `unknown` at the
+normative budget with zero capHits on a script matching
+`fixtures/prove/scripts.txt`, which closes every escape the procedure enumerates,
+so it is a verdict and not a candidate. One confirmed loss ends the evaluation —
+that is rung 0 of the criterion working as designed, and a candidate that is
+better than its two predecessors still does not clear it.
+
+### Two instrument failures, both caught, neither in the measurement
+
+**THE PROBE'S JOB CONCLUSION IS NOT ITS VERDICT, AND A SUMMARY BUILT FROM
+CONCLUSIONS REPORTED A CLEAN RUN.** All three jobs ended `success`, including the
+one printing `CONFIRMED-REGRESSION`: the workflow reserves `exit 1` for
+`refuted`, because failing a job on a regression conflates *the instrument broke*
+with *the measurement found something*. That is the right design and it makes the
+run-level conclusion carry no information about the outcome. What exposed it was
+not the design review — it was the run settling in two minutes when `sort:2`
+alone had taken 1895s under 5.4.1. A suspicious DURATION, not a suspicious
+status. The rule now lives in `CLAUDE.md`.
+
+**AND A FACT ABOUT THE HOST WAS ASSERTED FROM A FACT ABOUT AN ARTIFACT.** The
+probe's install step had hardcoded the asset name `z3-<ver>-x64-glibc-2.39.zip`,
+which upstream stopped publishing after 5.4.1 — from 5.4.2 the x64 Linux build is
+`-x64-glibc-2.43.zip`, so the dispatch would have 404'd. That much was real, and
+the repair (the asset filename becomes an input; the binary is FOUND under the
+unpacked tree rather than constructed) stands.
+
+The claim attached to it did not. The commit asserted that the glibc-2.43 build
+"does not start on the runner image (24.04, glibc 2.39)" and that the release's
+manylinux wheel was therefore the only way to probe any version past 5.4.1. The
+GLIBC_2.43 requirement was measured, read out of the binary's own version
+requirements. The RUNNER half was never measured at all: `ubuntu-latest` is
+`ubuntu-26.04`, which the job log says plainly, and a control probe under the
+release zip ran it without complaint.
+
+> **A REQUIREMENT READ FROM AN ARTIFACT IS NOT A CLAIM ABOUT THE HOST THAT WILL
+> EXECUTE IT.** One half was measured and the other was supplied from memory, in
+> a single sentence, with the measured half making the whole sound checked.
+
+The same control bought the second answer for free, because it re-ran the
+property that HAD regressed under the other build:
+
+    gh-group:0, wheel build        unknown, 0 capHits, pin matched,  138s
+    gh-group:0, release-zip build  unknown, 0 capHits, pin matched,  593s
+
+Same verdict, 4.3x the wall time. That is consistent with the rlimit being a
+logical work counter — an outcome bounded by it would then be build-stable while
+timings are not.
+
+**AND THAT SENTENCE IS WHERE A THIRD OVERCLAIM WAS CAUGHT, IN THE SAME SHAPE AS
+THE OTHER TWO.** A draft of this paragraph read "so an outcome under it IS
+build-stable… now evidence instead of reasoning". It is ONE property. One
+agreement does not establish build-stability, the 4.3x timing spread is itself a
+reason not to assume the builds are interchangeable, and the probe pins asset
+BYTES precisely because they might not be. The supportable sentence names the
+property; the tempting one quantifies over all of them.
+
+What the control does NOT shrink, either — the third correction, and the only
+one that would have cost real time: a draft said adopting a later solver needs
+the conformance workflow's asset filename changed "and nothing more".
+`conformance.yml` carries FOUR pin blocks, each embedding the release-tag URL
+(the version twice), the pinned sha256, and the extracted directory added to
+`PATH` — plus the step name, and `fixtures/prove/outcomes.json`'s `solver` field
+and `oath/bridge.go`'s constant outside the workflow. Changing only the filename
+fails the digest check, and changing only the URL leaves `PATH` pointing at a
+directory that does not exist. Those four blocks are themselves one fact written
+four times, which is a duplication this repo would normally have removed
+already; the flip is when it stops being free.
+
+### What the register did, and what it is not
+
+`sort:2` and `gh-spec-secret:0` stay in the step-0 register even though 5.5.0
+proves both. The register is the cumulative set of what SOME candidate lost, not
+a list of currently-failing properties — a later version can lose again what this
+one recovered, and 5.5.0 is itself the evidence that these verdicts move in both
+directions.

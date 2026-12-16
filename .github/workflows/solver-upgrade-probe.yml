@@ -44,21 +44,38 @@ on:
       # THE ASSET FILENAME IS AN INPUT BECAUSE IT IS AN UPSTREAM FACT, AND THIS
       # JOB HELD A COPY OF IT. The name was hardcoded as
       # `z3-<ver>-x64-glibc-2.39.zip`, which upstream stopped publishing after
-      # 5.4.1: from 5.4.2 the x64 Linux build is `-x64-glibc-2.43.zip`, and a
-      # binary needing GLIBC_2.43 does not start on the runner image (24.04,
-      # glibc 2.39). So a hardcoded name fails two ways — a 404 for the asset
-      # that no longer exists, and an unrunnable binary for the one that
-      # replaced it.
+      # 5.4.1: from 5.4.2 the x64 Linux build is `-x64-glibc-2.43.zip`, so a
+      # dispatch of any later version 404s before it measures anything.
+      #
+      # AND A CORRECTION KEPT AT THE SITE, because the wrong version of this
+      # comment is what sent the first 5.5.0 probe down a detour. It claimed the
+      # glibc-2.43 build "does not start on the runner image (24.04, glibc
+      # 2.39)". The GLIBC_2.43 requirement is real and was read out of the
+      # binary; the RUNNER half was never measured. `ubuntu-latest` is
+      # ubuntu-26.04 here, and the glibc-2.43 build RUNS on it — measured, by
+      # probing one property under both builds. A requirement read from an
+      # artifact is not a claim about the host that will execute it.
       #
       # WHAT TO PASS. Any zip-format asset of the release that carries a `z3`
-      # executable; the step below finds it and PATHs it. For a version whose
-      # release zip needs a newer glibc than the runner has, the same release's
+      # executable; the step below finds it and PATHs it. The release zip is the
+      # right default. The same release's
       # `z3_solver-<ver>-py3-none-manylinux_2_27_x86_64.whl` carries a
-      # statically-linked `z3` built against glibc 2.26 that does run. Note what
-      # that costs in honesty: a differently-BUILT binary of the same version,
-      # so a verdict from it is a verdict about that build. The rlimit is a
-      # logical work counter rather than wall time, which is why the comparison
-      # is still meaningful — but say which asset produced a number.
+      # statically-linked `z3` needing only GLIBC_2.26, which is the fallback if
+      # a runner image ever predates the release build's glibc — no longer the
+      # necessity the paragraph above called it.
+      #
+      # EITHER WAY, SAY WHICH ASSET PRODUCED A NUMBER: it is a differently-BUILT
+      # binary of the same version, which is why this job pins BYTES. One
+      # control exists and it covers one property: `gh-group:0` under both
+      # builds of 5.5.0 returned the SAME verdict (`unknown` at 400M, 0 capHits,
+      # script matching the pin) with wall times of 138s against 593s.
+      #
+      # THAT IS ONE PROPERTY, NOT A RULE. It is consistent with the rlimit being
+      # a logical work counter — outcomes bounded by it would then be
+      # build-stable while timings are not — but one agreeing property does not
+      # establish that, and the 4.3x timing spread is the reason not to assume
+      # the builds are interchangeable. Do not carry a verdict from one build
+      # over to the other; probe the build whose number you intend to quote.
       z3_asset:
         description: "release asset filename, e.g. z3-5.5.0-x64-glibc-2.43.zip or z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl"
         required: true
