@@ -41,8 +41,29 @@ on:
       z3_version:
         description: "candidate z3 version (e.g. 5.5.0)"
         required: true
+      # THE ASSET FILENAME IS AN INPUT BECAUSE IT IS AN UPSTREAM FACT, AND THIS
+      # JOB HELD A COPY OF IT. The name was hardcoded as
+      # `z3-<ver>-x64-glibc-2.39.zip`, which upstream stopped publishing after
+      # 5.4.1: from 5.4.2 the x64 Linux build is `-x64-glibc-2.43.zip`, and a
+      # binary needing GLIBC_2.43 does not start on the runner image (24.04,
+      # glibc 2.39). So a hardcoded name fails two ways — a 404 for the asset
+      # that no longer exists, and an unrunnable binary for the one that
+      # replaced it.
+      #
+      # WHAT TO PASS. Any zip-format asset of the release that carries a `z3`
+      # executable; the step below finds it and PATHs it. For a version whose
+      # release zip needs a newer glibc than the runner has, the same release's
+      # `z3_solver-<ver>-py3-none-manylinux_2_27_x86_64.whl` carries a
+      # statically-linked `z3` built against glibc 2.26 that does run. Note what
+      # that costs in honesty: a differently-BUILT binary of the same version,
+      # so a verdict from it is a verdict about that build. The rlimit is a
+      # logical work counter rather than wall time, which is why the comparison
+      # is still meaningful — but say which asset produced a number.
+      z3_asset:
+        description: "release asset filename, e.g. z3-5.5.0-x64-glibc-2.43.zip or z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl"
+        required: true
       z3_sha256:
-        description: "sha256 of z3-<ver>-x64-glibc-2.39.zip — §10.5 makes outcomes solver-sensitive, so the BYTES are pinned, not the tag"
+        description: "sha256 of THAT asset — §10.5 makes outcomes solver-sensitive, so the BYTES are pinned, not the tag"
         required: true
       # THE DEFAULT IS THE STEP-0 REGISTER, NOT A CANDIDATE SET: every property
       # some PREVIOUS candidate lost at this budget. Cumulative and
@@ -206,6 +227,7 @@ jobs:
         env:
           VER: ${{ inputs.z3_version }}
           SHA: ${{ inputs.z3_sha256 }}
+          ASSET: ${{ inputs.z3_asset }}
         run: |
           set -euo pipefail
           # -f and RETRIES: without -f, curl writes an HTTP error page into the
@@ -215,11 +237,21 @@ jobs:
           # replaced but well-formed asset, and §10.5 makes the exact solver
           # bytes part of every outcome this job records.
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
-               -o z3.zip "https://github.com/Z3Prover/z3/releases/download/z3-${VER}/z3-${VER}-x64-glibc-2.39.zip"
+               -o z3.zip "https://github.com/Z3Prover/z3/releases/download/z3-${VER}/${ASSET}"
           echo "${SHA}  z3.zip" | sha256sum -c - \
             || { echo "z3 archive is not the pinned build"; exit 1; }
-          unzip -q z3.zip
-          echo "$PWD/z3-${VER}-x64-glibc-2.39/bin" >> "$GITHUB_PATH"
+          mkdir -p unpacked && unzip -q z3.zip -d unpacked
+          # FOUND, NOT CONSTRUCTED. The binary sits at `<stem>/bin/z3` in a
+          # release zip and at `<dist>.data/data/bin/z3` in a wheel, and
+          # hardcoding either is how the asset name went stale in the first
+          # place. Exactly one match is required: zero means the asset carries
+          # no solver, and several would make the chosen one arbitrary.
+          mapfile -t found < <(find unpacked -type f -name z3)
+          [ "${#found[@]}" = 1 ] \
+            || { echo "expected exactly one z3 executable in ${ASSET}, found ${#found[@]}: ${found[*]-none}"; exit 1; }
+          chmod +x "${found[0]}"
+          echo "using $(basename "${ASSET}") -> ${found[0]}"
+          cd "$(dirname "${found[0]}")" && pwd >> "$GITHUB_PATH"
 
       - name: the solver under test is the one named
         env:
