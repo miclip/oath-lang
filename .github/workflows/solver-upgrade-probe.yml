@@ -33,18 +33,43 @@ name: solver upgrade probe
 on:
   workflow_dispatch:
     inputs:
+      # NO DEFAULT ON THE VERSION OR THE DIGEST, DELIBERATELY. A stored pair
+      # re-measures a SUPERSEDED candidate on any dispatch that forgets to
+      # change it, and the run looks identical to a real one — the ledger-differs
+      # control below only catches the pinned solver, not a stale candidate.
+      # Typing them is the cheapest available guard and it cannot fail open.
       z3_version:
-        description: "candidate z3 version (e.g. 5.3.1)"
+        description: "candidate z3 version (e.g. 5.5.0)"
         required: true
-        default: "5.3.1"
       z3_sha256:
         description: "sha256 of z3-<ver>-x64-glibc-2.39.zip — §10.5 makes outcomes solver-sensitive, so the BYTES are pinned, not the tag"
         required: true
-        default: "acca9625e8cc8edeb9647b653a1bd696544ddeb5d1c2970a4576734a0c175b40"
+      # THE DEFAULT IS THE STEP-0 REGISTER, NOT A CANDIDATE SET: every property
+      # some PREVIOUS candidate lost at this budget. Cumulative and
+      # version-independent, so storing it is correct — it is the one dispatch
+      # that needs no derivation, and a confirmed loss on it ends an evaluation
+      # before any sweep runs.
+      #
+      # THIS LITERAL IS THE REGISTER'S ONE AUTHORITY. `docs/milestones.md`
+      # carries the EVIDENCE behind each member — which candidate lost it, at
+      # what budget, with what verdict — and deliberately does not carry the
+      # operative list. An earlier draft of this comment named both and made
+      # milestones the tiebreaker, which is two sources for one fact plus a rule
+      # for when they disagree: exactly the shape this repo keeps removing. When
+      # a round confirms a loss, append it HERE and record the evidence THERE.
+      #
+      # It is not merely stored, either: the plan job REFUSES any member the
+      # ledger does not record as proven, so a register that has rotted cannot
+      # quietly probe nothing.
+      #
+      # STEP 2 MUST REPLACE IT. The per-candidate regression candidates are the
+      # LEDGER-proven properties a cheap sweep did not prove, derived fresh each
+      # round; dispatching this list in their place confirms the register and
+      # silently measures nothing new.
       properties:
-        description: "space-separated name:prop_index. Re-derive, do not trust this default: the regression candidates are the ledger-proven properties a cheap sweep did not prove."
+        description: "space-separated name:prop_index. Default = the step-0 register (what previous candidates lost). For step 2, REPLACE it with the set that round's sweep derived."
         required: true
-        default: "config-has-key:1 insert:4 rot-h3:6 rot-hl:6 sort:2 str-code:3"
+        default: "sort:2 gh-group:0 gh-spec-secret:0"
       rlimit:
         description: "per-goal budget. 400000000 is the normative proveRlimit; anything less cannot confirm a regression."
         required: true
@@ -64,44 +89,102 @@ jobs:
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
+      # CHECKED OUT FOR ONE REASON: the ledger. Validating the list needs
+      # `fixtures/prove/outcomes.json`, and validating it HERE means a bad entry
+      # costs seconds instead of surfacing after a probe job has burned hours.
+      - uses: actions/checkout@v4
+
       - id: m
         # THE INPUT GOES THROUGH env, NEVER INTO THE COMMAND LINE. A `${{ }}`
-        # expansion is substituted before the shell parses the script, so
-        # interpolating a dispatch input directly would let it inject shell —
-        # and the format check below would run far too late to matter. As an env
-        # var it is data to the shell no matter what it contains, and the check
-        # is then the only thing deciding whether it is used.
+        # expansion is substituted before the script parses it, so interpolating
+        # a dispatch input directly would let it inject shell — and the checks
+        # below would run far too late to matter. As an env var it is data no
+        # matter what it contains, and the checks are then the only thing
+        # deciding whether it is used.
         env:
           PROPS: ${{ inputs.properties }}
         run: |
           set -euo pipefail
+          # STDOUT IS NOT REDIRECTED INTO $GITHUB_OUTPUT. The script writes the
+          # matrix to a file and the shell appends it below, so stdout stays
+          # free for `::error::` annotations — piping it into the output file
+          # would both lose the annotation and write junk into a parsed file.
+          python3 - <<'PLAN'
+          import json, os, re, sys
+
+          def die(msg):
+              print(f"::error::{msg}")
+              sys.exit(1)
+
+          items = os.environ["PROPS"].split()
           # REFUSE AN EMPTY OR MALFORMED LIST rather than emit an empty matrix:
           # zero jobs is a green run that measured nothing, which is the one
           # outcome indistinguishable from success.
-          items=$(printf '%s\n' $PROPS)
-          [ -n "$items" ] || { echo "no properties given; a probe over nothing is not a probe"; exit 1; }
-          for it in $items; do
-            echo "$it" | grep -qE '^[A-Za-z0-9_-]+:[0-9]+$' \
-              || { echo "malformed entry '$it' (want name:prop_index)"; exit 1; }
-          done
-          # DEDUPLICATE, AND SAY WHAT WAS COLLAPSED. A repeated entry produces
-          # two matrix jobs that upload to one artifact name, and v4 artifacts
-          # are immutable — so the second upload fails AFTER a probe that may
-          # have run for hours, marking the run failed over a typo in the input.
-          # Collapsing silently would hide a mistake in the list, so the count
-          # is reported both ways.
-          uniq=$(printf '%s\n' $items | awk '!seen[$0]++')
-          nin=$(printf '%s\n' $items | wc -l | tr -d ' ')
-          nout=$(printf '%s\n' $uniq | wc -l | tr -d ' ')
-          [ "$nin" = "$nout" ] || echo "NOTE: collapsed $nin entries to $nout; duplicates were: $(printf '%s\n' $items | sort | uniq -d | tr '\n' ' ')"
-          # NOTE a case this CANNOT see: two distinct ALIASES of one object
-          # (`rot:6` and `rot-f:6`) are different strings here and canonicalize
-          # to the same target later, in a job that has the store this one does
-          # not. They get distinct artifact names, so nothing fails — the cost
-          # is duplicated work, not a broken run.
-          json=$(printf '%s\n' $uniq | jq -R . | jq -cs .)
-          echo "matrix=$json" >> "$GITHUB_OUTPUT"
-          echo "planned $nout job(s): $json"
+          if not items:
+              die("no properties given; a probe over nothing is not a probe")
+          for it in items:
+              if not re.fullmatch(r"[A-Za-z0-9_-]+:[0-9]+", it):
+                  die(f"malformed entry {it!r} (want name:prop_index)")
+
+          led = json.load(open("fixtures/prove/outcomes.json"))
+          by_name = {d["name"]: d for d in led["definitions"]}
+
+          # EVERY MEMBER MUST BE ONE THE LEDGER PROVES. A probe asks whether the
+          # candidate still proves what the pinned solver proved, so a property
+          # the ledger does not record as proven has nothing to lose and the
+          # job's "no regression" would be trivially true. This is also what
+          # keeps the stored register honest: if a member stops being proven —
+          # renamed, dropped, or demoted by a re-derivation — the next dispatch
+          # REFUSES instead of probing something that cannot regress.
+          resolved = []
+          for it in items:
+              name, idx = it.rsplit(":", 1)
+              idx = int(idx)
+              d = by_name.get(name)
+              if d is None:
+                  die(f"{it}: no definition named {name!r} in the ledger")
+              props = d["props"]
+              if idx >= len(props):
+                  die(f"{it}: index {idx} out of range, {name} has {len(props)} propert"
+                      f"{'y' if len(props) == 1 else 'ies'}")
+              p = props[idx]
+              if not p.get("proven"):
+                  die(f"{it} ({p['name']}) is NOT proven in the ledger — a probe of it "
+                      f"cannot show a regression, so this list is wrong, not the solver")
+              resolved.append((it, d["hash"], p["name"]))
+
+          # DEDUPLICATE BY THE LEDGER'S HASH, NOT BY THE STRING. Two ALIASES of
+          # one object (`rot:6` and `rot-f:6`) are different strings naming one
+          # target, and the ledger records the hash, so they collapse here
+          # rather than becoming two jobs proving the same goal under two
+          # artifact names. A repeated entry matters for a second reason: two
+          # matrix jobs upload to one artifact name and v4 artifacts are
+          # immutable, so the second upload fails AFTER a probe that may have
+          # run for hours. Collapsing silently would hide a mistake in the list,
+          # so every collapse is NAMED.
+          seen, uniq = {}, []
+          for it, h, pname in resolved:
+              key = (h, it.rsplit(":", 1)[1])
+              kept = seen.get(key)
+              if kept == it:
+                  print(f"NOTE: duplicate entry {it} collapsed ({pname})")
+                  continue
+              if kept is not None:
+                  print(f"NOTE: {it} collapsed into {kept} — same object "
+                        f"{h[:12]}, property {pname}; they are ALIASES")
+                  continue
+              seen[key] = it
+              uniq.append((it, pname))
+
+          open("matrix.json", "w").write(json.dumps([i for i, _ in uniq]))
+          # SUMMARISED FROM THE KEPT SET, never from the input: building this
+          # line by filtering the input against it reprints a collapsed
+          # duplicate, so the count and the list disagree in exactly the case
+          # the NOTE above was meant to make legible.
+          print(f"planned {len(uniq)} job(s) over ledger-proven properties: "
+                f"{', '.join(f'{i} ({n})' for i, n in uniq)}")
+          PLAN
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
 
   probe:
     needs: plan

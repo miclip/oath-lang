@@ -2095,12 +2095,25 @@ instruction and lives in `CLAUDE.md`, not here — this entry is the evidence it
 rests on, and recording the procedure in both places is how the last four
 superseded copies of things got made.
 
-One gain is bankable WITHOUT any version change, and is separate from the pin
-decision: `bad-reverse:0 involution` proves at 4M under BOTH solvers while the
-ledger records it unproven. NOTHING HERE BANKS IT — no corpus or ledger file is
-touched by this entry, so the property remains unproven in
-`fixtures/prove/outcomes.json` until a `prove` run under the PINNED solver
-records it. And note what banking it would and would not move: `bad-reverse`
-stays a `falsified` exhibit, deliberately, because prop 1
-(`antidistributes-over-append`) is the honest refutation it exists to carry. One
-property would move; the level would not.
+**ONE SENTENCE OF THIS ENTRY WAS WRONG. IT IS CORRECTED HERE RATHER THAN
+DELETED, BECAUSE A READER WHO ACTED ON IT NEEDS TO MEET THE CORRECTION.** It
+read that `bad-reverse:0 involution` was BANKABLE without any version change,
+and that the property stays unproven in `fixtures/prove/outcomes.json` only
+"until a `prove` run under the PINNED solver records it".
+
+The measurement behind it is sound: `involution` proves at 4M under both
+solvers while the ledger records it unproven. The inference is false. A `prove`
+run DOES write the verdict — and `verifyDef` strips it again, because
+`oath/verify.go:159` clears `ProvenProps` for any `falsified` definition,
+`prove_worker.go:675` skips such a definition, and the Rust kernel never derives
+one. So the ledger records that property unproven **BY DESIGN, not by
+omission**, and a bank attempt was made under the pinned solver and reverted:
+the single-def path writes a verdict the worker and the second kernel would
+never produce, which full conformance would surface as a divergence. #215
+carries the scope question underneath it — SPEC §5 states retention per
+PROPERTY, both kernels enforce it per DEFINITION — and `oathrs/DIVERGENCES.md`
+entry 89 carries the measurement.
+
+What stands unchanged is the rest: were it bankable, `bad-reverse` would stay a
+`falsified` exhibit, because prop 1 (`antidistributes-over-append`) is the honest
+refutation it exists to carry. One property would move; the level would not.

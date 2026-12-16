@@ -2178,9 +2178,12 @@ establish. The ORDER is what a session needs here:
   0. **PROBE THE PROPERTIES PREVIOUS CANDIDATES LOST, BEFORE SWEEPING ANYTHING.**
      Every candidate so far has failed the same one at the normative budget, so
      this is the cheapest available REFUTATION of a pin flip — one probe job,
-     no corpus sweep, and a confirmed loss there ends the evaluation. `gh` and
-     `docs/milestones.md` are the authority on which properties those are; do
-     not copy the list here, it moves with each round.
+     no corpus sweep, and a confirmed loss there ends the evaluation. **THE
+     PROBE WORKFLOW'S STORED `properties` DEFAULT IS THAT LIST** and is the one
+     authority for it: dispatch it unchanged. The list is not copied here, and
+     `docs/milestones.md` carries only the EVIDENCE behind each member — which
+     candidate lost it and with what verdict. Appending to the register when a
+     round confirms a loss is part of finishing that round.
   1. sweep the whole corpus at a SMALL budget under the candidate
      (`OATH_SWEEP_ALL=1` with an explicit `OATH_PROVE_RLIMIT`; read-only, writes
      no verdict), and
@@ -2199,9 +2202,11 @@ reached it with less than the ledger allowed. A LOSS at a reduced budget is a
 CANDIDATE and nothing more, because that budget cannot distinguish *lost the
 proof* from *ran out of budget* — only the normative `proveRlimit` can, which is
 the probe's whole purpose. **And never let the workflow's stored default property
-list stand in for step 1**: it holds the candidates derived for one past
-version, so dispatching it against a different solver confirms the old set and
-silently misses the new one.
+list stand in for the list step 1 DERIVES** — it is the step-0 register, the
+properties previous candidates lost, so dispatching it in step 2's place
+confirms the old set and silently misses the new one. The register is correct to
+dispatch AS STEP 0 and wrong anywhere else; the workflow's own comment is the
+authority on which is which.
 
 **ONLY `unknown` IS A VALID NEGATIVE.** `invalidated` is SPEC §7.2's "no valid
 negative verdict exists", a capHit is a host fact, a signal death is the runner,
@@ -2214,6 +2219,32 @@ semantic facts, arriving where it costs a wrong upgrade decision.
 against the SETTLED lemma library while a real upgrade re-derives cold, where an
 unproven lemma is simply absent downstream. Those are different claims; do not
 report one as the other. `docs/milestones.md` carries what the 5.3.1 run found.
+
+**AND THE DECISION ALL OF THAT FEEDS IS A LADDER OF REFUTATIONS, NOT A SCORE.**
+Net gains are the statistic a reduced-budget sweep is best at producing and the
+one it is least entitled to decide on, so a candidate never wins on count. Three
+rungs, cheapest first, each one sufficient to END the evaluation:
+
+    0. the probe's STORED property list, at the normative budget — the register
+       of what previous candidates lost. One confirmed loss ends it.
+    1. the set THIS candidate's sweep derived, at the normative budget. Same.
+    2. a COLD re-derivation of the corpus under the candidate.
+
+**RUNG 2 IS NOT OPTIONAL AND IS NOT A FORMALITY**, which is the half a clean
+rung 0 and 1 makes easy to skip: those rungs prove against the lemma library the
+LEDGER holds, while adopting a solver re-derives without it, so every gain they
+measured is conditional on a lemma state the upgrade itself dissolves. Solver
+search is not monotonic in its lemma set, so the direction of that effect is not
+assumable either. It costs the full conformance mode — hours, and CI cannot
+finish it (#193).
+
+**SO "NO REGRESSION FOUND" IS NOT "FLIP THE PIN".** After a clean rung 0 and 1
+the supportable verdict is *not refuted yet*, and the pinned solver keeps the
+ledger until rung 2 runs. What the pin buys is that every recorded outcome was
+settled under ONE version; a flip spends that and must buy something
+commensurate. **The pinned version itself is NOT written here** — the authority
+is `fixtures/prove/outcomes.json`'s `solver` field, which `oath/bridge.go`'s pin
+is tested against, and a copy in this file is a duplicate that nothing checks.
 
 **DO NOT PUT A `CLAUDE.md` (or any session guidance) INSIDE `oathrs/`.** The
 §10.0a blind surface deliberately lifts the `oathrs/` prefix ban in order to ship
