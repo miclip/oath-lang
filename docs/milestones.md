@@ -2214,3 +2214,80 @@ proves both. The register is the cumulative set of what SOME candidate lost, not
 a list of currently-failing properties — a later version can lose again what this
 one recovered, and 5.5.0 is itself the evidence that these verdicts move in both
 directions.
+
+## What the pin gate is actually made of: `gh-group:0` proves only under one solver's instantiation order (#216)
+
+The register's one blocking member, taken apart locally — six runs, 1s to 242s
+each, no CI. Every script was dumped from the committed store and hash-verified against
+`fixtures/prove/attempts.txt` before use; the rlimit is prepended outside the
+hashed core (§7.2), so the runs vary the SOLVER and nothing else.
+
+    lemma-free attempt (the one carrying the verdict)
+    solver   result             wall   rlimit-count   quant-inst   rlimit/inst
+    -------------------------------------------------------------------------
+    4.16.0   unsat (PROVEN)       1s      1,986,457       41,834            47
+    5.3.1    unknown            123s    400,003,239    1,294,037           309
+    5.5.0    unknown             14s    400,003,239       96,867         4,129
+
+    direct attempt (what fixtures/prove/scripts.txt pins)
+    4.16.0   unknown             72s    400,003,558    7,475,013
+    5.3.1    unknown            242s    400,003,558    9,087,079
+    5.5.0    unknown            152s    400,003,558    2,824,345
+
+**The property is a CLOSED GROUND equation** — empty binders, two string literals
+— but `Str` is an inductive codepoint datatype, so each literal is a ~40-deep
+`SCons_Str` chain against 27 uninterpreted functions and 27 quantified axioms.
+Nothing is searched; terms are unfolded. Provability is a property of E-matching
+ORDER.
+
+**Three things the measurement refuted, which is why it was worth running rather
+than reasoning about.**
+
+*The lemma library does not explain the candidates' failure — and it demonstrably
+harms the PINNED solver.* The `direct` attempt fails under all three, including
+4.16.0, where adding the library turns `unsat` into `unknown`: that is a measured
+harm. For 5.3.1 and 5.5.0 both forms are already `unknown`, so no effect on THEM
+is demonstrated at all — which is precisely why the library cannot be the reason
+they miss the lemma-free proof. Saying it "hurts everyone equally" would claim an
+effect the data cannot show. Its 11 added assertions are mostly inert for this goal — five ground facts about
+unrelated literals, plus `∀ q0 q1. fn_str_split q0 q1 ≠ Nil` whose trigger
+matches every split term; `fn_str_split` applications go 11 → 30 and `SCons_Str`
+nodes 294 → 570. A second instance of the `q-peek.peek-is-head` effect.
+
+*The exchange rate DID change; it just does not EXPLAIN the failure.* Those are
+different claims and an earlier draft of this paragraph collapsed them, announcing
+the hypothesis "refuted". The change is measured: on the direct script all three
+exhaust at an identical rlimit-count while instantiations differ 2.8M/7.5M/9.1M,
+so a unit of rlimit buys 2.6x fewer instantiations under 5.5.0 than under 4.16.0.
+What is refuted is its SUFFICIENCY as an explanation — 4.16.0 proves the goal in
+41,834 instantiations and 5.3.1 performed **31x that many and still missed it**,
+so a solver with ample instantiations to spare still fails. At least part of the
+difference is which terms get instantiated, not how many.
+
+*And 5.3.1 fails it too, which nothing knew.* It was never probed under 5.3.1 —
+that round's targets came from the A/B diff, before the ledger-derived rule
+existed. A session-level claim that it had "failed three consecutive candidates"
+was made BEFORE this run and was unsupported by the record at the time; it is
+true now because it was measured, not because the record said so. The order
+matters: the claim preceded its evidence.
+
+**And the byte oracle pins a script the pinned solver cannot discharge.**
+`scripts.txt` records the `direct` attempt per property; the sequence tries
+`lemma-free` first and wins there, so for this property the pinned script never
+executes — and run deliberately, 4.16.0 returns `unknown` on it. The verdict rests
+on an attempt `scripts.txt` does not pin and `attempts.txt` does. A concrete
+instance of the gap #139 was opened about, rather than an argument for it.
+
+**The durable shape, which is this file's own rule arriving from the solver
+side.** `CLAUDE.md` says PROVE OVER THE STRUCTURAL MODEL. A ground equation over
+deep datatype literals uses none of it — no induction, no general law, only
+unfolding — so its proof is an accident of search order, and the ledger's
+`proven` here means "4.16.0's E-matching reaches this in 42k instantiations". One
+margin makes the fragility concrete: the proof costs 1,986,457 rlimit against the
+cheap sweep's 4,000,000 allotment, **2.0x headroom**.
+
+What is NOT claimed: 146 of 683 corpus properties have empty binders, and nothing
+here says the other 145 are fragile. The measured claim is about this property.
+Sizing the class would take the rlimit cost of every proven property under the
+pinned solver, which no fixture records today — the cheapest next measurement if
+the question is ever worth answering.
