@@ -2283,11 +2283,268 @@ side.** `CLAUDE.md` says PROVE OVER THE STRUCTURAL MODEL. A ground equation over
 deep datatype literals uses none of it — no induction, no general law, only
 unfolding — so its proof is an accident of search order, and the ledger's
 `proven` here means "4.16.0's E-matching reaches this in 42k instantiations". One
-margin makes the fragility concrete: the proof costs 1,986,457 rlimit against the
-cheap sweep's 4,000,000 allotment, **2.0x headroom**.
+margin makes the fragility concrete: the proof costs 1,986,457 rlimit against
+`proveLemmaFreeRlimit`'s 4,000,000, **2.01x headroom**. Name the budget, because
+an earlier draft called it "the cheap sweep's allotment" and that understated the
+finding: 4,000,000 is a KERNEL CONSTANT bounding the lemma-free attempt on every
+run, the normative one included, so the margin is not an artifact of measuring
+cheaply. The budget that discharges this goal is the one the attempt carries, not
+`proveRlimit`.
 
-What is NOT claimed: 146 of 683 corpus properties have empty binders, and nothing
-here says the other 145 are fragile. The measured claim is about this property.
+What is NOT claimed: 146 of 681 per-object properties have empty binders, and
+nothing here says the other 145 are fragile. The measured claim is about this property.
 Sizing the class would take the rlimit cost of every proven property under the
 pinned solver, which no fixture records today — the cheapest next measurement if
 the question is ever worth answering.
+
+## Sizing the class `gh-group:0` belongs to: 546 proven properties, both solvers, one loss (#216)
+
+The entry above closed by naming the missing measurement — *the rlimit cost of
+every proven property under the pinned solver, which no fixture records today*.
+This is that measurement, plus the candidate arm it makes possible.
+
+**The instrument is the prover's own observer seam, not a re-enumeration.**
+`TestProveReasonsSweep` drives `proveOne` through `proveObserver`, so every
+attempt's strategy, verdict, consumed rlimit and z3 reason come from the real
+prove path. It calls `proveOne` deliberately rather than `apiProve`, so it writes
+no verdicts and the store does not move under the measurement. One property per
+invocation (`OATH_SWEEP_ONLY`) into its own output file, because the sweep uses
+`os.Create` and a shared path silently keeps only the last record — measured, not
+assumed. Serial throughout: `GOMAXPROCS=1`, one z3, the observer seam `t.Fatal`s
+if a second prover publishes telemetry concurrently.
+
+**THE UNIVERSE IS PER-OBJECT, AND SAYING SO IS NOT PEDANTRY.** A verdict is a
+fact about the HASH. The store holds 278 live names over 276 distinct objects —
+`rot`/`rot-f` and `Interval`/`Run` each alias one object — so the per-name ledger
+reads 688/549 where the per-object corpus is 681/546. The entire 7-property,
+3-proof difference is those aliases. Two independent routes agree on 546: a
+structural walk of every live object's properties, and the sweep's own record
+count. Three apparent "failures" in each arm were `rot-f:0/1/2`, which is not a
+failure — the sweep keys on the canonical live name.
+
+**THE CONTROL IS CLEAN: the pinned solver re-derives all 546 of its own ledger
+verdicts.** Without that line none of the rest is evidence, because a sweep that
+cannot reproduce the baseline cannot adjudicate a candidate.
+
+    arm                  outcome over the 546-property pinned-proven baseline
+    ------------------------------------------------------------------------
+    4.16.0 (pinned)      546 proven  — the control
+    5.5.0 (candidate)    543 kept, 1 VALID NEGATIVE, 2 UNDETERMINED (aborted)
+
+`undetermined` rather than `not measured`: both were run repeatedly — at 300s, at
+1800s, and one script for eight hours — and every attempt was INVALIDATED without
+yielding a valid outcome. They were measured at length; what they lack is a
+verdict.
+
+**The class has exactly one confirmed member: `gh-group:0`.** It is a valid
+negative by the rule and not by inspection — every one of its attempts exhausted
+its own budget with z3 reason `canceled` (lemma-free 4,003,239 of 4,000,000;
+direct 400,003,558 of 400,000,000), which is what SPEC §7.2 requires before a
+non-verdict counts as an outcome. It carries only two attempts because it is
+ground: `inductionEligible` is computed from BINDERS, so a goal with none skips
+induction and its direct attempt receives the full budget.
+
+**THE TWO UNRESOLVED PROPERTIES STAY UNDETERMINED, AND NO AMOUNT OF WALL CLOCK
+SPENT HERE HAS DECIDED THEM.** `rot-h3:6` and `rot-hl:6` return
+`invalidated` under 5.5.0 — a wall-cap hit, §7.2's "no valid negative verdict
+exists". Re-running them at a higher cap was the obvious repair and it failed
+twice, at 300s and at 1800s per attempt. Running the deciding script directly at
+the normative budget — sound, because an outcome is a pure function of (script
+bytes, solver version, rlimit), and the enumerated `direct` bytes hash-match both
+the executed attempt and the committed fixture — aborted again after **8 hours of
+100% CPU on one subgoal of one strategy** (28,807s), and its `direct-fallback` —
+the only remaining attempt that could still have returned `unsat` — aborted too at
+a 4-hour bound (14,400s). Roughly twelve hours of solver time on one property,
+yielding no verdict.
+
+**The harness driving that run then printed `RESOLVED = unproven`, from two
+environmental aborts.** Its classifier keyed on `VERDICT == unsat` and fell
+through to `unproven` when a killed attempt printed no verdict at all — the same
+conflation the prove path gets right by recording a cap hit as `invalidated`. It
+was predicted before the run and the raw `EXIT`/`TELEM` lines were used instead,
+so nothing downstream inherited it. Recorded because a throwaway measuring script
+reproduced, unprompted, the exact defect class this file warns about: the
+distinction is not obvious enough to survive being written in a hurry.
+
+**AN ABORT IS EVIDENCE IN NEITHER DIRECTION, AND AN EARLIER DRAFT OF THIS ENTRY
+GOT THAT WRONG.** It argued that because a valid negative requires EVERY attempt
+to exhaust its budget, and an aborted attempt never does, these two could only
+ever resolve as *kept* — never as losses. That reasons from a property of THIS
+RUN to a property of the WORLD. On a host fast enough to reach the rlimit, the
+same attempt would terminate, and its budget exhaustion would be a perfectly valid
+negative. The abort shows only that this host did not finish; it forecloses
+nothing. Which is this project's standing error — *an implementation limit
+reported as a semantic fact* — committed in the act of writing it down, and caught
+by review rather than by re-reading.
+
+**So the measured class size is ONE confirmed member of 546, with TWO
+undetermined: between 1 and 3, not exactly 1.** `gh-group:0` is the only member
+established, and deciding the other two needs more COMPUTE TIME than this
+measurement spent — not different hardware. This host would very likely reach the
+deterministic rlimit given a large enough wall cap; 8 hours on one attempt was the
+budget chosen, not a ceiling discovered.
+
+Both prove under the pin in a SINGLE lemma-free attempt — 413,532 and 1,032,642
+rlimit, under a second. Under 5.5.0 they burn six attempts, discharging one
+induction subgoal at ~3,005 rlimit while a sibling exhausts 4,000,000.
+
+**AND THE KERNEL ALREADY STATES WHAT THAT MEANS.** `proveRlimit`'s own comment:
+*"a kernel whose wall cap fires before rlimit exhausts is running on pathological
+hardware and MUST report the run as non-conformant."* Under 5.5.0 the wall cap fires before
+rlimit exhausts on this host at every cap tried — 300s, 1800s, and an 8-hour
+direct run that was aborted still short of the budget. **Stated at exactly that
+width:** no conformant run COMPLETED within the caps tested. It is not that none
+can exist, because `proveWallCapDefault` is configurable
+(`OATH_PROVE_WALLCAP_SEC`) precisely so a slower machine can raise it, and the
+8-hour run never reached rlimit to prove otherwise. What the pin decision rests on
+is the cost ratio, which is not in doubt: under a second against more than eight
+hours, on a goal the pin discharges in one attempt.
+
+**What the cost distribution says, including one stale constant.** ONE definition
+throughout, because an earlier draft mixed two and the totals then did not
+reconcile: the cost of a proof is the rlimit consumed by the attempts that
+RETURNED UNSAT — the attempts that actually constitute it — excluding failed
+subgoal probes that a sibling later supersedes. Over the 546 proven properties:
+min 14, p50 2,252, p90 38,752, p99 2,218,317, max 158,981,550
+(`secret-is-usable:5`), total 233,459,018.
+
+    oath/prove.go:47   const proveRlimit = 400_000_000 // 3.5x the heaviest successful proof
+
+That comment is stale: 400,000,000 / 158,981,550 = **2.52x**. A true 3.5x would be
+556,435,425. Nothing is broken — the corpus grew a heavier proof after the
+constant was calibrated, and no gate reads a comment.
+
+**93.2% of proven properties are decided by a NON-`direct` attempt** — 509 of 546
+(lemma-free 397, induction-lemma-free 79, induction 20, recursion-induction 7,
+lexicographic 3, induction-instantiated 2, direct-fallback 1; `direct` 37).
+
+**THAT IS NOT THE BYTE ORACLE'S DECLINED SCOPE, AND THREE DRAFTS IN A ROW GOT THE
+SCOPE WRONG BY ANSWERING FROM THE STRATEGY NAMES.** They said 37/509, then 38/508,
+then "at least 39" — each correct about the previous omission and blind to the
+next, which is this file's own signal that a recogniser is enumerating spellings
+instead of deriving a population. The question is not which STRATEGY won; it is
+whether the bytes of the attempts constituting the proof are the bytes
+`scripts.txt` pins. Derived from the fixtures themselves — every proven property's
+winning-strategy attempts, hashed through `attempts.txt`, compared against that
+property's `scripts.txt` entry:
+
+    byte-oracle COVERED  :  67 of 546  (12.3%)   direct 37, lemma-free 29, direct-fallback 1
+    byte-oracle DECLINED : 479 of 546  (87.7%)   lemma-free 368, induction-lemma-free 79,
+                                                 induction 20, recursion-induction 7,
+                                                 lexicographic 3, induction-instantiated 2
+
+Two facts the strategy names hide, and both cut against the earlier answers.
+`direct-fallback` emits bytes IDENTICAL to `direct` — the budget is a runner
+option outside the hashed core — so it is covered despite not being `direct`. And
+`lemma-free` SPLITS: 29 of its 397 wins are covered, because for those the
+relevance filter admitted nothing and the lemma-free script is byte-for-byte the
+direct script; the other 368 carry lemmas and are not. So the declined set is
+neither "the non-direct attempts" nor "the induction-phase scripts" — it is every
+proof whose deciding bytes differ from the one hash per property that
+`conformance.sh` compares.
+
+This is NOT the discovery of a gap. That scope comment already states the declined
+guarantee, its recovery path, and the case it costs. What the census adds is the
+MAGNITUDE — 87.7% of proven properties in this corpus — which is the kind of fact
+#139 can be ranked with, and the earlier 6.8%/93.2% reading had it both reversed
+and measuring the wrong thing.
+
+**HEADROOM IS REFUTED AS A FRAGILITY PROXY, which was the measurement's own
+hypothesis.** Ranking proven properties by consumed/budget against the attempt's
+OWN budget puts `gh-group:0` third:
+
+    f-double:0            2,287,440 of   4,000,000   57.2%   lemma-free
+    gh-group:3            2,218,317 of   4,000,000   55.5%   lemma-free
+    gh-group:0            1,986,457 of   4,000,000   49.7%   lemma-free
+    rot-h2:2              1,647,505 of   4,000,000   41.2%   direct
+    secret-is-usable:5  158,981,550 of 400,000,000   39.7%   direct
+
+The proxy fails in both directions. `gh-group:3` — same definition, also ground,
+a 28-char literal, second-tightest headroom — proves under 5.5.0 at **431,774, five
+times cheaper than under the pin**. `f-double:0`, the tightest of all, is kept.
+Meanwhile the one property that IS lost sits at rank 3. Fraction-of-budget does not
+order fragility, and the ranking must be computed against each attempt's own
+budget: a lemma-free proof is bounded by 4,000,000, so a fraction taken against
+`proveRlimit` would understate it a hundredfold.
+
+**The candidate is a RESHUFFLE WITH A CLIFF, not a uniform regression — and the
+aggregate hides it.** Across the 543 properties proven under both, total proof
+rlimit falls from 230,026,387 to 33,326,793 (0.14x) while the median barely moves
+(2,252 → 1,953). The shared total reconciles with the 546-property total above
+exactly: 233,459,018 less the three excluded (1,986,457 + 413,532 + 1,032,642 =
+3,432,631). It reads as follows — the aggregate is dominated by a handful of large wins, chiefly
+`secret-is-usable:5` at 44x cheaper and `rot-h2:0` at 812x. Fifteen properties get
+>2x cheaper and seven get >2x dearer. The strategy that closes the goal CHANGES on
+eight properties — `gh-spec-secret:0` moves lemma-free→direct, `secret-is-usable:5`
+direct→lemma-free, `config-has-key:1` induction→lexicographic. **Solver search is
+not monotonic between versions in either cost or strategy**, which is the
+mechanism behind the ladder's rung-2 requirement: gains measured against a settled
+lemma library are conditional on a lemma state a real upgrade dissolves.
+
+**Structurally, ground-ness does not predict hardness.** Per-object, properties
+with no binders prove at 121/146 = 82.9% against 425/535 = 79.4% for quantified
+ones — ground properties are marginally EASIER, not harder. So the fragility
+established for `gh-group:0` is not a property of groundness as a prevalence
+matter; what the earlier entry argued is that THIS goal's proof is an accident of
+E-matching order, and the class sizing neither strengthens nor weakens that.
+Literal length does correlate with proof rate, but NOT monotonically, and
+splitting the corpus by provenance shows the two INTERACT rather than stand in for
+one another:
+
+    longest Str literal in the property   props   proven   rate
+    ---------------------------------------------------------------
+    none                                    516      437   84.7%
+    1-9                                      88       77   87.5%
+    10-19                                    37       17   45.9%
+    20-39                                    29       14   48.3%
+    40+                                      11        1    9.1%
+
+A short literal is marginally BETTER than none; the collapse starts at 10.
+
+**An earlier draft called length and provenance COLLINEAR, and splitting the
+corpus refutes that — they INTERACT.** Taking webhook code as
+`apps/github-webhook/*` plus `examples/webhook.oath`:
+
+    band     webhook code              everything else
+    ----------------------------------------------------------
+    none     104 props,  67.3%         412 props,  89.1%
+    1-9       68 props,  83.8%          20 props, 100.0%
+    10-19     32 props,  37.5%           5 props, 100.0%
+    20-39     24 props,  37.5%           5 props, 100.0%
+    40+       11 props,   9.1%          (does not occur)
+    ----------------------------------------------------------
+    all      239 props,  62.3%         442 props,  89.8%
+
+Length carries INDEPENDENT signal inside webhook code — 67.3% down to 9.1% across
+the bands, which provenance alone cannot produce since provenance is constant down
+that column. Outside webhook code the effect vanishes entirely: all 30 properties
+carrying a literal up to depth 39 prove, and depth 40+ never occurs. So a long
+literal is costly only in this app's setting, and for the 40+ band SPECIFICALLY
+the two cannot be separated at all, because that band exists nowhere else.
+
+That is a sharper and weaker claim than collinearity, and it took splitting the
+table to see: the figures as first reported — one length ladder and one provenance
+ratio — were equally consistent with one effect or two, and asserting either from
+them was choosing.
+
+Measuring this at all required fixing the instrument twice, and both failures
+reported a clean zero rather than an error. A walk keyed on `k == "str"` found no
+literals ANYWHERE, because `Str` is an inductive codepoint datatype and a literal
+is a chain of `SCons_Str` ctor applications. Keying on ctor-chain depth then
+counted `List` and `Tree` chains as literals — 407 properties looked to carry one,
+against 165 once the chain was restricted to `Str`'s own ADT hash. The control that
+caught both: `gh-group:0` must report ~38, the depth its own write-up names.
+
+**WHAT IS NOT CLAIMED.** One loss of 546 is a statement about the Oath corpus
+under one candidate at one budget, not about programs. The structural cross-cuts
+of that single loss — ground 1/121, quantified 0/425, literal depth 20-39 1/14 —
+are one event sliced several ways, and n=1 supports none of them. Note the loss is
+NOT in the worst literal band: `gh-group:0`'s chain is 38 deep, so it sits in
+20-39, and the single proven property carrying a 40+ literal was KEPT. The two
+undetermined properties carry no string literal at all (depth 0) and two binders
+each, so they do not share `gh-group:0`'s shape in any respect. The candidate arm
+proves against the SETTLED lemma library and therefore understates a real upgrade
+by construction; only a cold re-derivation (rung 2) measures that, and it has not
+run. And the two undetermined properties are undetermined only WITHIN THE WALL
+BUDGETS TRIED — more compute time, on this host or another, could convert them in
+either direction.
