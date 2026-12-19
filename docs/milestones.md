@@ -2410,9 +2410,14 @@ min 14, p50 2,252, p90 38,752, p99 2,218,317, max 158,981,550
 
     oath/prove.go:47   const proveRlimit = 400_000_000 // 3.5x the heaviest successful proof
 
-That comment is stale: 400,000,000 / 158,981,550 = **2.52x**. A true 3.5x would be
-556,435,425. Nothing is broken — the corpus grew a heavier proof after the
-constant was calibrated, and no gate reads a comment.
+That comment was stale: 400,000,000 / 158,981,550 = **2.52x**. A true 3.5x would be
+556,435,425. Nothing was broken — the corpus grew a heavier proof after the
+constant was calibrated, and no gate reads a comment. REPAIRED SUBSEQUENTLY, in
+the kernel comment and in SPEC §7.2's calibration parenthetical, which carried
+the same figure as `~115M` and `3.5x` — two copies of one unchecked number, both
+self-consistent and both wrong. Both now state a DATED SNAPSHOT and say that
+nothing re-derives it; `oathrs/src/prove.rs` carries a third copy, deliberately
+left for the blind kernel to correct from the specification.
 
 **93.2% of proven properties are decided by a NON-`direct` attempt** — 509 of 546
 (lemma-free 397, induction-lemma-free 79, induction 20, recursion-induction 7,

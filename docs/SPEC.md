@@ -1855,9 +1855,12 @@ reproducibility (given the same solver):
   t-insert.insert-length's direct-attempt script, while structural
   induction proves the goal; run-level invalidation would have made the
   definition permanently unprovable on affected z3 builds.) The budget
-  value is part of outcome identity. (Calibration: the heaviest
-  successful proof in the corpus consumes ~115M; the budget allows 3.5x
-  that.)
+  value is part of outcome identity. (Calibration, a corpus SNAPSHOT
+  rather than a live gate — nothing re-derives it, and it moves with the
+  corpus, the solver pin and the lemma state: measured 2026-12-18, the
+  heaviest successful proof in the corpus consumes ~159M, so the budget
+  allows 2.52x that. It read ~115M and 3.5x for some time after a heavier
+  property entered the corpus.)
 - **Script stability (normative).** A goal's emitted SMT script is a pure
   function of (goal, recorded lemma state): byte-identical across attempt
   histories, warm/cold runs, and independent kernels. Three rules deliver

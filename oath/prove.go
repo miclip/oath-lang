@@ -44,7 +44,31 @@ import (
 // The wall clock survives only as a non-outcome-determining safety cap; a
 // kernel whose wall cap fires before rlimit exhausts is running on
 // pathological hardware and MUST report the run as non-conformant.
-const proveRlimit = 400_000_000 // 3.5x the heaviest successful proof (calibrated)
+
+// proveRlimit is the FULL budget: the induction subgoals, the direct fallback,
+// and the direct attempt on a goal that is NOT induction-eligible (no
+// datatype-typed binder and no Int binder — see proveOne) all run at it.
+//
+// The headroom below is a MEASURED SNAPSHOT, not a live calibration. No
+// fixture records consumed rlimit, so nothing re-derives this ratio and it
+// goes stale in silence — this line read "3.5x the heaviest successful proof
+// (calibrated)" long after the true figure had fallen to 2.52x, and the word
+// "calibrated" was claiming an authority no artifact supplied.
+//
+// Measured 2026-12-18 over the committed corpus's proven properties, under the
+// pinned solver (the authority for WHICH solver is the `solver` field of
+// fixtures/prove/outcomes.json; a second copy of a pinned version is a
+// duplicate nothing checks). Of the attempts that return `unsat` across the
+// corpus, 35 do so at this budget and the rest succeed at the reduced budgets
+// below. The heaviest consumed 158,981,550 — secret-is-usable's
+// `latin1-is-usable`, on a direct attempt — leaving 2.52x headroom. Every
+// other full-budget winner clears 20x.
+//
+// So RE-MEASURE before acting on that figure, and do NOT tighten the budget on
+// the strength of it: it moves with the corpus, with the solver pin, and with
+// the lemma state, and solver search is not monotone in its axiom set.
+const proveRlimit = 400_000_000
+
 // proveDirectRlimit is the reduced budget for the DIRECT attempt on a goal
 // that has a datatype-typed binder — i.e. one where structural induction is a
 // possible strategy (SPEC §7.2, #50). Such a direct attempt is almost always
@@ -1455,8 +1479,9 @@ func directRlimit() int64 {
 // runZ3Budget runs a goal at an explicit rlimit. The budget is a runner option
 // prepended OUTSIDE the hashed core script (SPEC §7.2), so the same goal at any
 // budget emits byte-identical script bytes — only the outcome may differ. The
-// direct attempt on a datatype-binder goal uses the reduced proveDirectRlimit
-// here (see proveOne); everything else uses proveRlimit.
+// direct attempt on an INDUCTION-ELIGIBLE goal (a datatype-typed or Int binder)
+// uses the reduced proveDirectRlimit here (see proveOne); everything else uses
+// proveRlimit.
 func runZ3Budget(script string, rl int64) (string, bool) {
 	// Runner options are prepended outside the hashed core script (SPEC
 	// §7.2) and the trailing get-info lines are the attempt-validity
