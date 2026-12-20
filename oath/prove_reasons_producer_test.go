@@ -294,6 +294,16 @@ func TestProveReasonsSweep(t *testing.T) {
 
 	var targets []sweepTarget
 	nonProven, total := 0, 0
+	// An index of the universe's INPUTS, recorded for every property-bearing live
+	// object whether or not the property enters `targets`. It exists so that a
+	// failed OATH_SWEEP_ONLY can DERIVE why it matched nothing instead of
+	// asserting a cause: the old message blamed proof state unconditionally,
+	// which is wrong under OATH_SWEEP_ALL (where proven properties ARE in the
+	// universe) and wrong for an ALIAS (where the property is in the universe
+	// under the object's recorded name).
+	canonOf := map[string]string{} // any live name -> the m.Name targets are keyed by
+	propsOf := map[string]int{}    // m.Name -> len(d.Props)
+	provenOf := map[string]bool{}  // "m.Name:pi" -> already proven
 	for _, h := range hashes {
 		d, err := st.GetDef(h)
 		if err != nil {
@@ -310,11 +320,17 @@ func TestProveReasonsSweep(t *testing.T) {
 		for _, i := range m.ProvenProps {
 			proven[i] = true
 		}
+		propsOf[m.Name] = len(d.Props)
+		canonOf[m.Name] = m.Name
+		for _, alias := range byHash[h] {
+			canonOf[alias] = m.Name
+		}
 		for pi := range d.Props {
 			total++
 			if !proven[pi] {
 				nonProven++
 			}
+			provenOf[fmt.Sprintf("%s:%d", m.Name, pi)] = proven[pi]
 			if proven[pi] && !all {
 				continue
 			}
@@ -387,7 +403,49 @@ func TestProveReasonsSweep(t *testing.T) {
 			}
 		}
 		if len(keep) == 0 {
-			t.Fatalf("OATH_SWEEP_ONLY=%q matched no non-proven property in the universe", v)
+			// DERIVED, not guessed. Each branch states only what the index
+			// establishes, and the last one refuses to name a cause at all —
+			// a diagnostic that misdirects costs more than one that admits
+			// it does not know.
+			canon, known := canonOf[nm]
+			if !known {
+				t.Fatalf("OATH_SWEEP_ONLY=%q: no live object has a property-bearing "+
+					"func definition named %q — the universe is built from the live "+
+					"names of func definitions that declare at least one property", v, nm)
+			}
+			// RESOLVE THE ALIAS FIRST, THEN DIAGNOSE AGAINST THE CANONICAL NAME.
+			// Ordering the alias branch first would answer `rot-f:99` with "probe
+			// rot:99", which fails again for a different reason — a two-step
+			// diagnosis, which is the defect this whole block exists to remove. So
+			// the alias is a QUALIFIER on whatever the real cause turns out to be,
+			// and becomes the verdict only once range and proof state are clean —
+			// at which point the suggested probe is known to be in the universe
+			// rather than guessed.
+			aliasNote := ""
+			if canon != nm {
+				aliasNote = fmt.Sprintf(" (%q is a live ALIAS of the object recorded "+
+					"as %q, and targets are keyed by the recorded name)", nm, canon)
+			}
+			switch {
+			case pi < 0 || pi >= propsOf[canon]:
+				t.Fatalf("OATH_SWEEP_ONLY=%q: index %d is out of range for %s, which "+
+					"declares %d (valid: 0..%d)%s",
+					v, pi, canon, propsOf[canon], propsOf[canon]-1, aliasNote)
+			case provenOf[fmt.Sprintf("%s:%d", canon, pi)] && !all:
+				t.Fatalf("OATH_SWEEP_ONLY=%q: %s[%d] is already PROVEN, and without "+
+					"OATH_SWEEP_ALL this sweep's universe is the non-proven set — set "+
+					"OATH_SWEEP_ALL=1 to re-derive it%s", v, canon, pi, aliasNote)
+			case canon != nm:
+				t.Fatalf("OATH_SWEEP_ONLY=%q: %q is a live ALIAS of the object recorded "+
+					"as %q, and targets are keyed by the recorded name — probe %q:%d, "+
+					"which this check has confirmed is in the universe",
+					v, nm, canon, canon, pi)
+			default:
+				t.Fatalf("OATH_SWEEP_ONLY=%q matched none of the %d target(s) in the "+
+					"universe, and this check cannot say why — the index says the "+
+					"property exists and is not excluded, so the filter and the "+
+					"universe disagree", v, len(targets))
+			}
 		}
 		targets = keep
 		t.Logf("PROBE: %s[%d] alone (%d enumerated attempts). A SUBSET — it does not reconcile.",
