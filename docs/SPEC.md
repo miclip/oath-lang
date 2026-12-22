@@ -772,10 +772,11 @@ of the same property cannot both stand.
   structural descent fails; else `unknown`. `structural`, `nonrecursive`, and
   `measure` are the total verdicts.
 - **Confinement**: a higher-order parameter is `confined` if every
-  occurrence is applied, projected-and-applied, passed at the same position
-  in a self-call, or passed whole to a callee position already `confined`;
-  any other use (returned, stored, captured under an inner `lam`, projected
-  without application) makes it `escapes`.
+  occurrence is applied, projected-and-applied, projected without application
+  at a field whose declared type is free of function types, passed at the same
+  position in a self-call, or passed whole to a callee position already
+  `confined`; any other use (returned, stored, captured under an inner `lam`,
+  a function-typed field projected without application) makes it `escapes`.
 - **Spec strength**: mutation catalog = type-preserving operator swaps
   (`+↔-`, `*→+`, `/→*`, `%→/`, `<↔<=`, `and↔or`), operand swaps of
   non-commutative binary prims (`- / % < <=`), integer literal ±1 and →0,
@@ -934,6 +935,20 @@ index and an `inLam` flag initially false:
   caller instantiates it with is that caller's own closure to analyze.
 - Projection-and-application `((. f field) ...)` is allowed under the same
   result rule, using the projected field's declared type.
+- Projection of a VALUE-TYPED field `(. f field)` WITHOUT application is
+  allowed when not under an inner lambda AND the field's declared type is free
+  of function types. Such a projection yields DATA, not authority: a field
+  holding no function cannot be applied, so holding it grants nothing, and the
+  lifetime bound that application supplies is not needed. A type variable in
+  field position counts as data, for the reason it does in result position: an
+  authority reaches such a field only by being STORED there, and storing the
+  target in a record is already an escape under the catch-all below, so the
+  caller that would have to place it there is reported `escapes` itself. The
+  inner-lambda restriction is the one the application rules carry, and for the
+  same reason: a closure mentioning the field captures the whole RECORD, which
+  still holds whatever authorities its other fields declare. This admits
+  `(let (secret Str (. caps secret)) ...)` for
+  `caps {emit (-> Str Str) secret Str}`.
 - Passing the whole parameter as an argument to `self` is allowed only at the
   same parameter position currently being checked.
 - Passing the whole parameter as an argument to a referenced callee is allowed
@@ -949,7 +964,9 @@ index and an `inLam` flag initially false:
   `(map (fn [u] ((. net fetch) u)) urls)`.
 - Any other occurrence under an inner lambda, stored in a constructor or
   record, returned as a value, let-bound and later used bare, or projected
-  without application is an escape.
+  without application where the rule above does not allow it, is an escape. A
+  FUNCTION-TYPED field so projected is the authority itself, which is why
+  applying it is what bounds its lifetime.
 - `let` and `match` adjust the target de Bruijn index by the number of binders
   they introduce.
 
