@@ -772,11 +772,14 @@ of the same property cannot both stand.
   structural descent fails; else `unknown`. `structural`, `nonrecursive`, and
   `measure` are the total verdicts.
 - **Confinement**: a higher-order parameter is `confined` if every
-  occurrence is applied, projected-and-applied, projected without application
-  at a field whose declared type is free of function types, passed at the same
-  position in a self-call, or passed whole to a callee position already
-  `confined`; any other use (returned, stored, captured under an inner `lam`,
-  a function-typed field projected without application) makes it `escapes`.
+  occurrence is applied, projected-and-applied, or projected without
+  application at a field whose declared type is free of function types — none
+  of those three under an inner lambda, unless it is a blessed closure — or
+  passed at the same position in a self-call, or passed whole by a COMPLETE
+  call to a callee position already `confined`; any other use (returned,
+  stored, captured under an inner `lam`, a function-typed field projected
+  without application, or passed whole by an INCOMPLETE call) makes it
+  `escapes`. §6.2 is the algorithm; this bullet only summarises it.
 - **Spec strength**: mutation catalog = type-preserving operator swaps
   (`+↔-`, `*→+`, `/→*`, `%→/`, `<↔<=`, `and↔or`), operand swaps of
   non-commutative binary prims (`- / % < <=`), integer literal ±1 and →0,
@@ -918,7 +921,21 @@ counter extracted by `match`, as in rle-expand's `Run`.
 ### 6.2 Confinement algorithm
 
 Confinement is computed for each top-level parameter whose type contains a
-function. First-order parameters receive an empty verdict.
+function. First-order parameters receive an empty verdict, which is the EMPTY
+STRING `""`; one entry is always present per analysed parameter. §10 compares
+these vectors across kernels, so the spelling is normative rather than a
+presentation choice.
+
+THE ANALYSED PARAMETERS ARE THE BODY'S LEADING `lam` SPINE, NOT THE DECLARED
+PARAMETER LIST, and the two differ whenever a body is itself a closure. This is
+forced rather than chosen: a verdict is a fact about the HASH (§8.1), the hashed
+definition is a type and a body with no parameter count in it, and declared
+arity lives in the per-NAME alias record. One object can therefore be bound
+under names declaring DIFFERENT arities — `[(c R)] (-> Int Int)` returning
+`(fn [(y Int)] ...)` and `[(c R) (y Int)] Int` are one object with one hash —
+so a verdict keyed on the declared list would not be a function of the hash, and
+two aliases would demand different vectors for the same bytes. `nparams` below
+is the spine length, and `surface position i` is a position in that spine.
 
 For a parameter at surface position `i`, the variable has de Bruijn index
 `nparams-1-i` in the stripped body. The checker walks the body with that target
@@ -933,8 +950,13 @@ index and an `inLam` flag initially false:
   DERIVED from the capability, and letting it flow as data would smuggle the
   capability out. A type variable in result position counts as data: what a
   caller instantiates it with is that caller's own closure to analyze.
-- Projection-and-application `((. f field) ...)` is allowed under the same
-  result rule, using the projected field's declared type.
+- Projection-and-application `((. f field) ...)` is allowed under the same TWO
+  conditions, using the projected field's declared type: not under an inner
+  lambda, AND the application result is data. Both conjuncts carry over, not
+  only the result test. The blessed-closure rule below exists precisely to
+  RESET the inner-lambda flag for the wrapper idiom it cites, and would be
+  doing no work if a projection-and-application were already allowed under an
+  unblessed one.
 - Projection of a VALUE-TYPED field `(. f field)` WITHOUT application is
   allowed when not under an inner lambda AND the field's declared type is free
   of function types. Such a projection yields DATA, not authority: a field
@@ -952,7 +974,14 @@ index and an `inLam` flag initially false:
 - Passing the whole parameter as an argument to `self` is allowed only at the
   same parameter position currently being checked.
 - Passing the whole parameter as an argument to a referenced callee is allowed
-  only when the callee metadata says that argument position is `confined`.
+  only when the callee metadata says that argument position is `confined`, and
+  subject to COMPLETENESS below. A
+  `ref` carries the callee's hash (§1.2), so the callee is already stored and
+  its verdicts are already in `Meta` (§8.1); confinement therefore composes
+  bottom-up over the reference graph exactly as termination does. If the
+  metadata is absent, or the position is beyond the recorded vector, the
+  occurrence is NOT allowed — the same conservative direction §6.1 takes for a
+  missing termination verdict.
 - A LAMBDA literal passed (not under an inner lambda) to a callee position
   whose metadata says `confined` is a blessed closure: the callee only ever
   invokes it during the call and never keeps it, so the walk continues into
@@ -962,13 +991,41 @@ index and an `inLam` flag initially false:
   capturing it in a further unblessed lambda, or escaping a partial
   application. This admits the wrapper idiom
   `(map (fn [u] ((. net fetch) u)) urls)`.
+- COMPLETENESS gates EVERY form above that hands the capability to another
+  callable — the self-call, the referenced callee, and the blessed closure. Each
+  is allowed only when the application is COMPLETE at that callee's analysed
+  arity: it must supply at least as many arguments as the callee has analysed
+  parameters. An incomplete call does not invoke the callee at all. It builds a
+  CLOSURE retaining every argument already supplied — the capability among them,
+  or a blessed lambda that captures it — and that closure outlives the call.
+  `confined` says what a callee does WHEN INVOKED and therefore says nothing
+  about a partial application of it; a `confined` position is not permission to
+  retain. This is the direct-application bullet's rule — a partial application
+  of a curried capability is a closure DERIVED from it — applied to the CALLEE
+  instead of to the capability, and it is stated once here rather than on each
+  bullet because the obligation belongs to the class and not to any one form.
+  Two consequences worth naming, because each defeats a clause that is otherwise
+  satisfied. `[(f (-> Int Int))] (-> Int Int)` with body `(k f)`, for a
+  two-parameter `k` whose position 0 is `confined`, leaks `f` through the
+  callee rule. `[(f (-> Int Int))] (-> Int Int)` with body
+  `(k (fn [(x Int)] (f x)))` leaks it through the BLESSED-CLOSURE rule, whose
+  justification — the callee only invokes the closure during the call and never
+  keeps it — is false precisely when the call is incomplete, since then the
+  callee is not invoked at all. A partial SELF-call cannot be returned, because
+  its type would have to satisfy `C = (-> B C)`; completeness covers it anyway
+  rather than resting the rule on that.
 - Any other occurrence under an inner lambda, stored in a constructor or
   record, returned as a value, let-bound and later used bare, or projected
   without application where the rule above does not allow it, is an escape. A
   FUNCTION-TYPED field so projected is the authority itself, which is why
   applying it is what bounds its lifetime.
-- `let` and `match` adjust the target de Bruijn index by the number of binders
-  they introduce.
+- `lam`, `let` and `match` adjust the target de Bruijn index by the number of
+  binders they introduce, and entering a `lam` SETS the inner-lambda flag; the
+  blessed-closure rule above is the only one that resets it. The `lam`
+  adjustment is not optional bookkeeping: without it the target index does not
+  follow the variable into a closure, no occurrence inside one ever matches the
+  target, and every body whose capability use sits under an inner lambda is
+  VACUOUSLY `confined` — the flag would have nothing to be true of.
 
 If all occurrences are allowed the verdict is `confined`; otherwise `escapes`.
 

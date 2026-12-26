@@ -89,6 +89,18 @@ FORBIDDEN_BY_SECTION = {
     # of §8.6 (publication-receipt.py builds envelopes, check-spec-vs-fixtures.py
     # encodes the vector contract), which is the answer sitting beside the task.
     "8.6": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
+    # §6.2 confinement: derive the per-parameter verdict from the prose alone.
+    # BOTH kernels are forbidden — oath/confinement.go is the reference walker and
+    # oathrs/src/analyze.rs is the blind kernel's existing (pre-repair) reading, so
+    # either one hands over an answer. `examples/` and `apps/` are forbidden for a
+    # sharper reason than usual, and it is a MEASURED one rather than a precaution:
+    # examples/leaky.oath's header comment says the kernel "brands them ESCAPES"
+    # and examples/netcli.oath says "the confinement checker says escapes" — the
+    # verdicts for the corpus's only escape witnesses, written in prose, inside the
+    # corpus. A round shipped the corpus would read its controls instead of
+    # deriving them. Task inputs are supplied separately and carry no verdicts.
+    "6.2": ("oath/", "oathrs/", "codebase/", "docs/experiments/", "website/",
+            "scripts/", "examples/", "apps/", "fixtures/"),
 }
 
 SURFACES = {
@@ -178,6 +190,13 @@ SURFACES = {
     # subject's input stores are built and run by the dispatcher only AFTER the
     # subject has reported its inferences, so they are never part of the surface.
     "8.6.6": ([], []),
+    # §6.2: NO normative data and NO witnesses, the strong form (cf. §14). The
+    # section's whole claim is that its prose determines a per-parameter verdict
+    # for any body, so a subject handed recorded verdicts could reproduce them
+    # without deriving the rules. fixtures/analyses/ carries exactly those
+    # verdicts and is the answer key; it is forbidden above rather than merely
+    # left out, so the preflight VERIFIES its absence from the produced tree.
+    "6.2": ([], []),
 }
 
 # NORMATIVE DATA: incorporated by reference, schema and interpretation defined in
@@ -231,6 +250,10 @@ FORBIDDEN_BASENAMES = {"CLAUDE.md", "AGENTS.md", "DESIGN.md"}
 # obviously include.
 FORBIDDEN_CONTENT = [
     "func evaluationDigest",
+    # The confinement walker's own identifiers (§6.2 rounds): if either survives,
+    # some file is carrying the reference implementation of the rule under test.
+    "func confinementOf",
+    "type escapeWalker",
     "licenseModel = map[string]grants",
     "Co-Authored-By",
 ]
