@@ -452,6 +452,103 @@ func TestPartialApplicationEscapes(t *testing.T) {
 	}
 }
 
+// COMPLETENESS (SPEC §6.2): `confined` says what a callee does WHEN INVOKED,
+// so it says nothing about a PARTIAL application of that callee. An incomplete
+// call builds a closure retaining every argument already supplied — the
+// capability among them, or a blessed lambda that captures it — and that
+// closure outlives the call.
+//
+// The claim quantifies over every form that hands the capability to another
+// callable, which §6.2 enumerates as three: the referenced callee, the blessed
+// closure, and the self-call. Each gets its incomplete witness AND its complete
+// control, because a gate that refuses both would look identical here while
+// branding the whole corpus escapes.
+//
+// The fourth case is the one a DECLARED-arity reading waves through: a callee
+// declaring one parameter whose body is itself a closure has an ANALYSED arity
+// of two, so a one-argument call is complete by the declaration and incomplete
+// by the spine. A corpus scan counting arguments against declared parameter
+// lists is blind to exactly this shape.
+func TestConfinementRequiresCompleteCalls(t *testing.T) {
+	st := newStore(t)
+
+	// The callee: two analysed parameters, position 0 confined.
+	reps := put(t, st, `(defn apply-to [] [(f (-> Int Int)) (x Int)] Int
+		(f x))`)
+	if got := reps[0].Confinement; !strings.Contains(got, "f: confined") {
+		t.Fatalf("precondition: apply-to position 0 should be confined, got %q", got)
+	}
+
+	// A callee declaring ONE parameter whose body is a closure — analysed
+	// arity two. Position 0 is confined: fully invoked, it applies and returns
+	// data.
+	reps = put(t, st, `(defn tail-closure [] [(c {g (-> Int Int) n Int})] (-> Int Int)
+		(fn [(y Int)] ((. c g) y)))`)
+	if got := reps[0].Confinement; !strings.Contains(got, "c: confined") {
+		t.Fatalf("precondition: tail-closure position 0 should be confined, got %q", got)
+	}
+
+	for _, tc := range []struct {
+		door string
+		src  string
+		want string
+	}{
+		{
+			door: "referenced callee, incomplete",
+			src: `(defn hold-bare [] [(f (-> Int Int))] (-> Int Int)
+				(apply-to f))`,
+			want: "f: ESCAPES",
+		},
+		{
+			door: "referenced callee, complete",
+			src: `(defn invoke-bare [] [(f (-> Int Int)) (x Int)] Int
+				(apply-to f x))`,
+			want: "f: confined",
+		},
+		{
+			door: "blessed closure, incomplete",
+			src: `(defn hold-wrapped [] [(f (-> Int Int))] (-> Int Int)
+				(apply-to (fn [(x Int)] (f x))))`,
+			want: "f: ESCAPES",
+		},
+		{
+			door: "blessed closure, complete",
+			src: `(defn invoke-wrapped [] [(f (-> Int Int)) (x Int)] Int
+				(apply-to (fn [(y Int)] (f y)) x))`,
+			want: "f: confined",
+		},
+		{
+			door: "self-call, incomplete",
+			src: `(defn spin-self [] [(f (-> Int Int)) (n Int)] Int
+				(let (g (-> Int Int) (spin-self f)) (g n)))`,
+			want: "f: ESCAPES",
+		},
+		{
+			door: "self-call, complete",
+			src: `(defn count-down [] [(f (-> Int Int)) (n Int)] Int
+				(if (== n 0) (f 0) (count-down f (- n 1))))`,
+			want: "f: confined",
+		},
+		{
+			door: "complete at DECLARED arity, incomplete at ANALYSED arity",
+			src: `(defn hold-tail [] [(c {g (-> Int Int) n Int})] (-> Int Int)
+				(tail-closure c))`,
+			want: "c: ESCAPES",
+		},
+		{
+			door: "complete at analysed arity",
+			src: `(defn invoke-tail [] [(c {g (-> Int Int) n Int}) (x Int)] Int
+				((tail-closure c) x))`,
+			want: "c: confined",
+		},
+	} {
+		reps := put(t, st, tc.src)
+		if got := reps[0].Confinement; !strings.Contains(got, tc.want) {
+			t.Errorf("%s: confinement = %q, want %q", tc.door, got, tc.want)
+		}
+	}
+}
+
 // Structurally identical ADTs are ONE object with several names (#19): the
 // second put must preserve the first name's constructor vocabulary as an
 // alias, so both surface syntaxes keep elaborating; and a same-hash re-put

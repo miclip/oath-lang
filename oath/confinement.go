@@ -18,6 +18,16 @@ package main
 //     keeps it, so uses inside are as safe as uses outside (the wrapper
 //     idiom: (map (fn [u] ((. net fetch) u)) urls))
 //
+// THE LAST THREE ARE GATED ON THE CALL BEING COMPLETE (SPEC §6.2). An
+// incomplete application does not invoke the callee at all: it builds a
+// closure retaining every argument already supplied — the capability among
+// them, or a blessed lambda that captures it — and that closure outlives the
+// call. `confined` says what a callee does WHEN INVOKED and therefore says
+// nothing about a partial application of it, so a `confined` position is not
+// permission to RETAIN. This is the direct-application rule above — a partial
+// application of a curried capability is a closure derived from it — applied
+// to the CALLEE rather than to the capability.
+//
 // Everything else escapes: returned bare, stored in a constructor, record,
 // or let-binding, projected without application, or captured inside an
 // inner lambda that is NOT passed to a confined position (conservative:
@@ -34,12 +44,7 @@ func confinementOf(st *Store, d *Def) []string {
 	if d.K != "func" {
 		return nil
 	}
-	var paramTys []*Ty
-	cur := d.Body
-	for cur.K == "lam" {
-		paramTys = append(paramTys, cur.Ty)
-		cur = cur.A
-	}
+	paramTys, cur := analysedParams(d)
 	out := make([]string, len(paramTys))
 	for i, pt := range paramTys {
 		if !tyHasFun(pt) {
@@ -47,7 +52,7 @@ func confinementOf(st *Store, d *Def) []string {
 		}
 		// The param bound by lam i sits at de Bruijn index nparams-1-i
 		// inside the innermost body.
-		w := &escapeWalker{st: st, selfPos: i, paramTy: pt}
+		w := &escapeWalker{st: st, selfPos: i, nparams: len(paramTys), paramTy: pt}
 		if w.confined(cur, len(paramTys)-1-i, false) {
 			out[i] = "confined"
 		} else {
@@ -57,9 +62,34 @@ func confinementOf(st *Store, d *Def) []string {
 	return out
 }
 
+// analysedParams returns the ANALYSED parameters of a definition — the
+// leading `lam` spine of its body — and the term beneath them. SPEC §6.2
+// fixes this as the basis rather than the declared parameter list, and the
+// reason is identity: a verdict is a fact about the HASH (§8.1), the hashed
+// Def carries a type and a body with no parameter count in it, and declared
+// arity lives in the per-NAME alias record. One object can be bound under
+// names declaring DIFFERENT arities — `[(c R)] (-> Int Int)` returning a
+// closure and `[(c R) (y Int)] Int` are one object with one hash — so a
+// verdict keyed on the declared list would not be a function of the hash.
+//
+// It is one function because two callers need the same answer: confinementOf
+// derives the verdict vector from it, and callComplete derives the completeness
+// threshold from it. A second hand-written spine walk could disagree with the
+// first without either being wrong where it was written.
+func analysedParams(d *Def) ([]*Ty, *Term) {
+	var paramTys []*Ty
+	cur := d.Body
+	for cur != nil && cur.K == "lam" {
+		paramTys = append(paramTys, cur.Ty)
+		cur = cur.A
+	}
+	return paramTys, cur
+}
+
 type escapeWalker struct {
 	st      *Store
 	selfPos int // the parameter position under analysis, for self-calls
+	nparams int // analysed arity of the definition under analysis, for self-calls
 	paramTy *Ty // declared type of the parameter under analysis
 }
 
@@ -153,16 +183,25 @@ func (w *escapeWalker) confined(t *Term, idx int, inLam bool) bool {
 		if !headOK {
 			if head.K == "ref" || head.K == "self" {
 				// Whole-parameter pass-through: allowed only into positions
-				// known to confine. A LAMBDA passed into a confined position
-				// is invoked during the call and never kept, so capability
-				// use inside it resumes the normal (non-inLam) rules.
+				// known to confine, and only when the call is COMPLETE. A
+				// LAMBDA passed into a confined position of a complete call is
+				// invoked during the call and never kept, so capability use
+				// inside it resumes the normal (non-inLam) rules; in an
+				// INCOMPLETE call the callee is not invoked at all, so that
+				// justification is false and the closure is retained.
+				//
+				// An incomplete call falls through to the default arm, which
+				// walks the argument under the ordinary rules — a bare
+				// occurrence is then a bare occurrence and a lambda is an
+				// unblessed one, which is exactly the conservative reading.
+				complete := w.callComplete(head, len(args))
 				for j, a := range args {
 					switch {
 					case a.K == "var" && a.Idx == idx:
-						if inLam || !w.calleeConfines(head, j) {
+						if inLam || !complete || !w.calleeConfines(head, j) {
 							return false
 						}
-					case a.K == "lam" && !inLam && w.calleeConfines(head, j):
+					case a.K == "lam" && !inLam && complete && w.calleeConfines(head, j):
 						if !w.confinedClosure(a, idx) {
 							return false
 						}
@@ -213,6 +252,28 @@ func (w *escapeWalker) confined(t *Term, idx int, inLam bool) bool {
 		}
 		return true
 	}
+}
+
+// callComplete reports whether an application of the given ref/self head to
+// nargs arguments INVOKES the callee, rather than building a closure that
+// retains them. Complete means supplying at least as many arguments as the
+// callee has ANALYSED parameters (over-application is complete: the extra
+// arguments apply to whatever the invocation returns).
+//
+// A callee whose arity cannot be established is NOT complete — the same
+// conservative direction §6.1 takes for a missing termination verdict, and
+// the same one calleeConfines takes for missing metadata.
+func (w *escapeWalker) callComplete(head *Term, nargs int) bool {
+	if head.K == "self" {
+		// The definition under analysis; its spine is already known.
+		return nargs >= w.nparams
+	}
+	d, err := w.st.GetDef(head.Hash)
+	if err != nil || d.K != "func" {
+		return false
+	}
+	params, _ := analysedParams(d)
+	return nargs >= len(params)
 }
 
 // calleeConfines reports whether passing the whole parameter into argument

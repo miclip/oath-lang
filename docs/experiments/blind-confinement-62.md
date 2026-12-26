@@ -174,10 +174,29 @@ set of doors derived from the claim.
   `fn` parameter list, type-argument lists excluded, with `map`=2, `sum`=1 and
   `apply2`=2 as hand-derived controls — finds exactly ONE under-applied call in
   the committed corpus: `spin-partial → apply2`, whose caller has no
-  higher-order parameter. The completeness rule therefore moves ZERO committed
-  verdicts. (The first version of that scan counted nested type parens as
-  parameters and reported 157 under-applied calls — a recogniser written in the
-  subject's own notation inheriting its ambiguity, caught by the controls.)
+  higher-order parameter. (The first version of that scan counted nested type
+  parens as parameters and reported 157 under-applied calls — a recogniser
+  written in the subject's own notation inheriting its ambiguity, caught by the
+  controls.)
+
+  **THAT SCAN DOES NOT SETTLE THE COMPLETENESS RULE'S CORPUS IMPACT, AND THIS
+  WRITE-UP ORIGINALLY SAID IT DID.** Its arity came from each definition's
+  DECLARED `fn` parameter list, and the rule is stated against the ANALYSED
+  arity — the two differ whenever a body is itself a closure, which is the
+  distinction the §6.2 repair above exists to make. A call supplying one
+  argument to a callee declaring one parameter and analysing two is COMPLETE by
+  that scan and INCOMPLETE by the rule, so the shape that matters most is
+  exactly the shape the scan cannot see. Its population was the implementation's
+  decomposition, not the claim's.
+
+  What settles it is recomputing the verdict and comparing it against the one
+  the store holds, over every object in `codebase/meta/` rather than every live
+  name — a verdict is a fact about the HASH, and a `ref` can name a superseded
+  object. 382 stored func objects, 72 carrying a higher-order verdict, 0
+  drifted. Note what does NOT settle it: regenerating `fixtures/analyses/` and
+  finding it byte-identical, which was the first measurement taken here.
+  `oath fixtures` COPIES `Meta.Confinement`; it never recomputes it, so that
+  comparison cannot move whatever the rule change was.
 - The corpus's only function-returning definition is `spin-partial`, whose
   single parameter is first-order, so the arity disagreement is unexercised too
   and the two kernels agree on every committed definition.
@@ -185,6 +204,22 @@ set of doors derived from the claim.
 A FUNCTION-TYPED field projected without application — the control CLAUDE.md
 names as one that must not be deleted — is likewise unwitnessed by the corpus:
 both kernels report `escapes`, and nothing would fail if it regressed.
+
+## What landed after the round
+
+The reference kernel now implements the completeness gate
+(`oath/confinement.go`): `callComplete` is consulted before any of the three
+pass-through forms is allowed, and the spine basis is one `analysedParams`
+shared by the verdict vector and the completeness threshold rather than two
+hand-written walks. `oathrs` still reads declared arity and still has no
+completeness check; that repair is a blind round's, never a copy from `oath/`.
+
+The gate moved one verdict in this round's OWN case set, which the round had
+not predicted: `k15 = (k11 c)` passes its capability to a callee whose declared
+arity is 1 and whose analysed spine is 2, so the call is incomplete and `c`
+escapes. It is the `hold-tail` shape named above — the round listed k15 as a
+Go/Rust divergence caused by the arity basis, and it is really a second witness
+of the completeness defect. The committed corpus contains no instance.
 
 ## Residual risk
 

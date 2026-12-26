@@ -423,6 +423,128 @@ func TestCorpusCensus(t *testing.T) {
 // wrong" — and the only one of the three that is a hand-written LIST is APPS.
 // A list is exactly the enumerable proxy that this repo keeps finding under its
 // wrong-universe defects, so it gets an assertion rather than a comment.
+// TestStoredConfinementAgreesWithTheWalker checks that every confinement
+// verdict the committed store HOLDS is the verdict the current walker COMPUTES.
+//
+// WHY IT IS NOT REDUNDANT WITH THE ANALYSES FIXTURES. `oath fixtures` copies
+// `Meta.Confinement` into fixtures/analyses/*.json; it does not recompute it.
+// So regenerating the fixtures after a confinement-rule change and finding them
+// identical establishes only that the fixtures agree with the STORE — the one
+// comparison that cannot move, whatever the rule change was. That measurement
+// was taken, read as "zero corpus impact", and was void for exactly this
+// reason. The number it should have produced is the one below.
+//
+// WHY THIS IS A SOUNDNESS CHECK AND NOT BOOKKEEPING. SPEC §6.2 composes
+// confinement bottom-up by READING the callee's recorded verdict: a `ref`
+// carries the callee's hash, and `calleeConfines` trusts `Meta.Confinement`
+// without re-deriving it. A verdict computed by an older, more permissive rule
+// therefore stays trusted, and a NEW definition passing a capability into a
+// position that vector calls `confined` inherits the old rule's mistake. The
+// store is where that staleness lives, so the store is what has to be checked.
+//
+// THE UNIVERSE IS EVERY STORED OBJECT, NOT EVERY LIVE NAME. A verdict is a fact
+// about the HASH, meta/ keeps a record for every object ever stored, and a ref
+// names a hash — so a definition can reference a superseded object and read ITS
+// verdict. Live names are a strict subset of what the composition rule reaches.
+//
+// WHAT IT DOES NOT COVER, stated because the gap is not closable here: a store
+// written by a DIFFERENT kernel, or by an older build of this one, carries
+// whatever its rules produced, and nothing in `Meta` records which rules those
+// were. `MutationCampaign` exists because a bare mutation score cannot
+// distinguish MEASURED from STALE; a bare confinement vector cannot either, and
+// has no such field. That is a protocol question (what identifies a confinement
+// campaign), not a kernel edit, and it is tracked separately. This test covers
+// the store this repository owns.
+func TestStoredConfinementAgreesWithTheWalker(t *testing.T) {
+	be, err := openFSBackend("../codebase")
+	if err != nil {
+		t.Fatalf("opening the committed store: %v", err)
+	}
+	st, err := newStoreWithBackend(be, "../codebase")
+	if err != nil {
+		t.Fatalf("opening the committed store: %v", err)
+	}
+
+	ents, err := os.ReadDir("../codebase/meta")
+	if err != nil {
+		t.Fatalf("reading meta/: %v", err)
+	}
+	var funcs, withVerdict, drifted int
+	for _, e := range ents {
+		h := strings.TrimSuffix(e.Name(), ".json")
+		if h == e.Name() {
+			continue
+		}
+		d, err := st.GetDef(h)
+		if err != nil || d.K != "func" {
+			continue
+		}
+		m, err := st.GetMeta(h)
+		if err != nil {
+			t.Errorf("%s: meta file present but unreadable: %v", h[:12], err)
+			continue
+		}
+		funcs++
+		for _, v := range m.Confinement {
+			if v != "" {
+				withVerdict++
+				break
+			}
+		}
+		stored, got := fmt.Sprint(m.Confinement), fmt.Sprint(confinementOf(st, d))
+		if stored != got {
+			drifted++
+			t.Errorf("%s (%s): stored confinement %s, walker computes %s — re-put the"+
+				" definition so the store carries the current rule's verdict",
+				h[:12], m.Name, stored, got)
+		}
+	}
+	if funcs == 0 {
+		t.Fatal("no stored func objects found — this check did NOT run")
+	}
+	t.Logf("%d stored func objects, %d carrying a higher-order verdict, %d drifted", funcs, withVerdict, drifted)
+
+	// THE CONTROL. A zero above means nothing unless the comparison can reach a
+	// non-zero, and no mutation of the committed store is available to prove it
+	// — so the drift is PLANTED in a scratch store, on a definition whose
+	// verdict the completeness rule actually moves, and the same comparison is
+	// asked about it. `hold-bare` passes its capability to a two-parameter
+	// callee in a ONE-argument call: the callee's position 0 is `confined`, but
+	// an incomplete call never invokes it, so the closure retains the
+	// capability. That is the verdict an older rule got wrong.
+	t.Run("control: planted drift is detected", func(t *testing.T) {
+		scratch := newStore(t)
+		put(t, scratch, `(defn apply-to [] [(f (-> Int Int)) (x Int)] Int (f x))`)
+		put(t, scratch, `(defn hold-bare [] [(f (-> Int Int))] (-> Int Int) (apply-to f))`)
+		h, ok := scratch.Resolve("hold-bare")
+		if !ok {
+			t.Fatal("precondition: hold-bare not bound")
+		}
+		d, err := scratch.GetDef(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(confinementOf(scratch, d)); got != "[escapes]" {
+			t.Fatalf("precondition: hold-bare should compute [escapes], got %s", got)
+		}
+		m, err := scratch.GetMeta(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Confinement = []string{"confined"} // what the pre-completeness rule recorded
+		if err := scratch.SetMeta(h, m); err != nil {
+			t.Fatal(err)
+		}
+		m2, err := scratch.GetMeta(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(m2.Confinement) == fmt.Sprint(confinementOf(scratch, d)) {
+			t.Fatal("the comparison above cannot distinguish a stale verdict from a current one")
+		}
+	})
+}
+
 func TestCorpusListsAgree(t *testing.T) {
 	mk, err := os.ReadFile("../Makefile")
 	if err != nil {
