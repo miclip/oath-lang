@@ -101,6 +101,22 @@ FORBIDDEN_BY_SECTION = {
     # deriving them. Task inputs are supplied separately and carry no verdicts.
     "6.2": ("oath/", "oathrs/", "codebase/", "docs/experiments/", "website/",
             "scripts/", "examples/", "apps/", "fixtures/"),
+    # §6.2 REPAIR, as distinct from the §6.2 DERIVATION round above. The two are
+    # separate keys rather than one relaxed key because they test different
+    # claims and therefore need opposite surfaces: the derivation round asks
+    # whether the prose DETERMINES a verdict and so forbids every artefact
+    # carrying one, while the repair round asks whether an implementer can bring
+    # a kernel INTO agreement with the prose and so must ship that kernel and the
+    # verdicts it is measured against. Relaxing the one key would have destroyed
+    # the derivation round's surface the next time it ran.
+    #
+    # oathrs/ ships: it is the tree under repair. oath/ must not — the reference
+    # walker implements all three rules in question, and FORBIDDEN_CONTENT pins
+    # its identifiers so a stray copy is caught in the produced tree rather than
+    # trusted not to exist. scripts/ is forbidden because blind-export.py itself
+    # now carries this comment, which names what the subject is being asked to
+    # derive.
+    "6.2r": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
 }
 
 SURFACES = {
@@ -190,6 +206,28 @@ SURFACES = {
     # subject's input stores are built and run by the dispatcher only AFTER the
     # subject has reported its inferences, so they are never part of the surface.
     "8.6.6": ([], []),
+    # §6.2 REPAIR: the Rust kernel to repair, plus the corpus and fixtures it is
+    # measured against. NO normative data.
+    #
+    # WHAT THE WITNESSES DO AND DO NOT GIVE AWAY, measured rather than assumed,
+    # because for THIS section a fixture can encode a rule and not just a result.
+    # A confinement vector has one entry per ANALYSED parameter, so its LENGTH
+    # would disclose the arity basis if the corpus contained a definition whose
+    # declared and analysed arities differ. It does not: across every func in
+    # fixtures/analyses/, vector length equals declared arity in all cases, so
+    # the fixtures cannot distinguish the two readings. Nor do they witness the
+    # COMPLETENESS rule — recomputing every stored object's verdict under it
+    # moves none of them. Those two repairs therefore have no answer key here and
+    # are what this round actually measures.
+    #
+    # The third repair is different and the round must not claim otherwise: the
+    # bare value-typed-field projection HAS a corpus witness, and
+    # fixtures/analyses/ records the verdict it must reach. For that one the
+    # fixtures are an answer key, so agreement there is CORROBORATION rather than
+    # independent derivation. Shipping them anyway is the §7.2 trade: a subject
+    # that cannot run the suite in the tree it was handed is a weaker subject
+    # than one that can.
+    "6.2r": ([], ["oathrs/", "fixtures/", "examples/", "apps/"]),
     # §6.2: NO normative data and NO witnesses, the strong form (cf. §14). The
     # section's whole claim is that its prose determines a per-parameter verdict
     # for any body, so a subject handed recorded verdicts could reproduce them

@@ -1324,9 +1324,14 @@ subsets of one vocabulary.
 **THREE THINGS NOT TO DELETE**, each a control that makes a claim a correction
 rather than a relaxation:
 
-- **A bare function projection out of a capability record still ESCAPES.** #126
-  relaxed escape analysis for non-function fields; this is the boundary that
-  keeps that a repair of a modeling error rather than a loosening.
+- **The bare-projection boundary SPEC §6.2 draws inside a capability record.**
+  #126 relaxed escape analysis on one side of it; the control on the other side
+  is what keeps that a repair of a modeling error rather than a loosening. **The
+  rule itself is NOT restated here, deliberately** — §6.2 is the authority, and
+  a paraphrase of it in this file reaches a blind subject's system prompt before
+  the subject opens the specification, which is the coaching channel no
+  preflight can see. Read the rule there; what belongs here is only *do not
+  delete the control*.
 - **The `Str` tail is a VIEW, and the condition is written at the line.**
   Immutable buffers with program lifetime permit views; shorter-lived storage
   requires copying. A future runtime change has a precise place where its old
