@@ -435,7 +435,7 @@ standard everything else here is:**
   it too: it would be agreeing with the author rather than reading.
 
 **WEIGH ITS OUTPUT ASYMMETRICALLY: AGREEMENT IS WEAK EVIDENCE, DISAGREEMENT IS
-WORTH CHECKING.** There are FOUR contamination channels, they close by
+WORTH CHECKING.** There are FIVE contamination channels, they close by
 different means, and only the first is closed today:
 
     CONTEXT   what the reader is handed before it opens this file.
@@ -455,9 +455,29 @@ different means, and only the first is closed today:
               attached to the rules they motivated — stripping the run RECORDS
               does not strip these paraphrases. Closed only to the extent the file has
               actually been cleaned, and NOT closable by any reader.
+    HISTORY   the recent commit SUBJECT LINES, which a dispatched subject
+              receives REGENERATED at dispatch time. This project writes long
+              explanatory subjects, so the last few commits touching a section
+              state that section's answers in prose. **NOT CLOSABLE BY EDITING
+              ANYTHING** — the levers are dispatching BEFORE the answers are
+              committed, or discounting the result by exactly what the log gave
+              away. Of the five channels this is the only one that gets WORSE
+              the more carefully the work was documented.
     MODEL     the reader shares this one's priors, so it cannot witness what
               those priors hide. Closed only by a genuinely different reader;
               the standing limit recorded below.
+
+**A GUIDANCE REPAIR IS NOT IN EFFECT WHEN IT IS COMMITTED. IT IS IN EFFECT WHEN
+THE SUBJECT RECEIVES IT, AND THOSE ARE DIFFERENT MOMENTS.** This file reaches a
+dispatched subject as a SNAPSHOT taken when the session started; the commit log
+it also receives is regenerated per dispatch. So cleaning a paraphrase here and
+dispatching in the same session ships the subject the OLD paraphrase together
+with a fresh subject line announcing that it was cleaned — the worst of both,
+and invisible from the dispatching side, where the file plainly reads as fixed.
+**Verify what the subject ACTUALLY RECEIVED by asking it, every run.** A
+mitigation visible in the file is not evidence that the subject saw it, and the
+asymmetry runs the wrong way by default: the channel carrying the answers
+refreshes, the channel carrying the repair does not.
 
 **THAT IS A DEBT TO DRIVE TO ZERO, NOT A CONDITION TO LIVE WITH** — the hard
 rule below requires removing such paraphrases, and this calibration exists
@@ -517,7 +537,7 @@ drop the interpretation, and repair whatever the count justifies. Keeping both �
 the number as evidence and the judgment as its conclusion — is the same defect
 as reporting a corpus figure as a statement about programs in general.
 
-**FOR A READER-BASED JUDGMENT CLAIM — the third row only — ALL FOUR CHANNELS
+**FOR A READER-BASED JUDGMENT CLAIM — the third row only — ALL FIVE CHANNELS
 MUST BE CLEAR, AND A DIFFERENT-MODEL READER CLOSES ONLY ONE.** Decidable and
 quantitative claims are unaffected: the artefact and the measurement settle
 those whatever any reader inherits, which is exactly why reducing a judgment to
@@ -526,7 +546,8 @@ same way, and PROMPT by writing the dispatch narrowly — a different model aske
 a leading question answers the leading question. And GUIDANCE is closed by NO reader, because the residue lives INSIDE
 the artefact under test — every reader of this file inherits it, whatever model
 they are. There is no reader who has read this file and not read what it still
-carries.
+carries. HISTORY is closed by no reader either, and by nothing an author can
+edit: the log states what the work concluded, and a reader cannot unsee it.
 
 **Hence the debt's sharpest consequence.** While any paraphrased conclusion
 remains, a different-model judge is NECESSARY but not SUFFICIENT for a judgment

@@ -266,19 +266,31 @@ pub fn termination(store: &Store, hash: &str, visiting: &mut HashSet<String>) ->
 // Confinement (§6.2)
 // ===========================================================================
 
-fn param_types(ty: &Ty, n: usize) -> Vec<Ty> {
-    let mut out = Vec::new();
-    let mut t = ty;
-    for _ in 0..n {
-        match t {
-            Ty::Fun(a, b) => {
-                out.push((**a).clone());
-                t = b;
-            }
-            _ => break,
-        }
+/// SPEC §6.2: "THE ANALYSED PARAMETERS ARE THE BODY'S LEADING `lam` SPINE, NOT
+/// THE DECLARED PARAMETER LIST, and the two differ whenever a body is itself a
+/// closure." A verdict is a fact about the HASH, and declared arity lives in the
+/// per-NAME alias record, so the spine — which is in the hashed bytes — is what
+/// `nparams` counts. Each `lam` carries its binder's declared type, so the spine
+/// yields the analysed parameters' declared types as well as their count.
+fn lam_spine(body: &Term) -> (Vec<&Ty>, &Term) {
+    let mut tys = Vec::new();
+    let mut t = body;
+    while let Term::Lam { ty, a } = t {
+        tys.push(ty);
+        t = a;
     }
-    out
+    (tys, t)
+}
+
+/// A callee's ANALYSED arity (SPEC §6.2): the length of its own `lam` spine,
+/// which is also the length of the confinement vector recorded for it. Used by
+/// the COMPLETENESS gate — an application supplying fewer arguments than this
+/// does not invoke the callee at all, it builds a closure retaining them.
+fn analysed_arity(store: &Store, hash: &str) -> usize {
+    match store.def_by_hash.get(hash) {
+        Some(Def::Func { body, .. }) => lam_spine(body).0.len(),
+        _ => 0,
+    }
 }
 
 fn contains_fun(ty: &Ty) -> bool {
@@ -324,6 +336,10 @@ struct ConfWalk<'a> {
     store: &'a Store,
     param_i: usize,
     param_ty: &'a Ty,
+    // The analysed arity of the definition under analysis — the `lam` spine
+    // length (§6.2). The COMPLETENESS gate compares a self-call's argument
+    // count against it.
+    nparams: usize,
 }
 
 impl<'a> ConfWalk<'a> {
@@ -346,10 +362,18 @@ impl<'a> ConfWalk<'a> {
                 args.iter().all(|x| self.walk(x, target, in_lam))
             }
             Term::Ctor { args, .. } => args.iter().all(|x| self.walk(x, target, in_lam)),
-            Term::Field { a, .. } => {
-                // projection without application is an escape
+            Term::Field { a, op } => {
+                // SPEC §6.2: "Projection of a VALUE-TYPED field `(. f field)`
+                // WITHOUT application is allowed when not under an inner lambda
+                // AND the field's declared type is free of function types."
+                // A FUNCTION-TYPED field so projected is the authority itself,
+                // and is an escape. A type variable in field position counts as
+                // data (`contains_fun` is false for `Ty::Var`).
                 if matches!(**a, Term::Var(k) if k == target) {
-                    false
+                    match field_type(self.param_ty, op) {
+                        Some(fty) => !in_lam && !contains_fun(fty),
+                        None => false,
+                    }
                 } else {
                     self.walk(a, target, in_lam)
                 }
@@ -391,9 +415,14 @@ impl<'a> ConfWalk<'a> {
                 }
             }
             Term::SelfRef { .. } => {
+                // SPEC §6.2 COMPLETENESS: the self-call is one of the forms that
+                // "hands the capability to another callable", so it is allowed
+                // "only when the application is COMPLETE at that callee's
+                // analysed arity".
+                let complete = args.len() >= self.nparams;
                 for (p, arg) in args.iter().enumerate() {
                     if matches!(arg, Term::Var(k) if *k == target) {
-                        if p != self.param_i {
+                        if p != self.param_i || !complete {
                             return false;
                         }
                     } else if !self.walk(arg, target, in_lam) {
@@ -404,13 +433,23 @@ impl<'a> ConfWalk<'a> {
             }
             Term::Ref { hash, .. } => {
                 let cc = confinement_of(self.store, hash);
+                // SPEC §6.2 COMPLETENESS: "it must supply at least as many
+                // arguments as the callee has analysed parameters. An incomplete
+                // call does not invoke the callee at all. It builds a CLOSURE
+                // retaining every argument already supplied." This gates BOTH
+                // the referenced-callee rule and the blessed-closure rule.
+                let complete = args.len() >= analysed_arity(self.store, hash);
                 for (p, arg) in args.iter().enumerate() {
                     let pos_confined = cc.get(p).map(|s| s == "confined").unwrap_or(false);
                     if matches!(arg, Term::Var(k) if *k == target) {
-                        if !pos_confined {
+                        if !pos_confined || !complete {
                             return false;
                         }
-                    } else if matches!(arg, Term::Lam { .. }) && !in_lam && pos_confined {
+                    } else if matches!(arg, Term::Lam { .. })
+                        && !in_lam
+                        && pos_confined
+                        && complete
+                    {
                         // blessed closure: walk into body, reset in_lam, shift target
                         if !self.walk_blessed(arg, target) {
                             return false;
@@ -442,22 +481,23 @@ impl<'a> ConfWalk<'a> {
 }
 
 pub fn confinement_of(store: &Store, hash: &str) -> Vec<String> {
-    let (ty, body, n) = match store.def_by_hash.get(hash) {
-        Some(Def::Func { ty, body, .. }) => {
-            (ty, body, store.func_by_hash.get(hash).unwrap().param_names.len())
-        }
+    let body = match store.def_by_hash.get(hash) {
+        Some(Def::Func { body, .. }) => body,
         _ => return Vec::new(),
     };
-    let ptys = param_types(ty, n);
-    let inner = strip_lams(body, n);
+    // §6.2: `nparams` is the SPINE length, keyed on the hash, never the declared
+    // parameter list of some alias — one object can be bound under names
+    // declaring different arities, and a verdict must be a function of the bytes.
+    let (ptys, inner) = lam_spine(body);
+    let n = ptys.len();
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        if !contains_fun(&ptys[i]) {
+        if !contains_fun(ptys[i]) {
             out.push(String::new());
             continue;
         }
         let target = (n - 1 - i) as u32;
-        let w = ConfWalk { store, param_i: i, param_ty: &ptys[i] };
+        let w = ConfWalk { store, param_i: i, param_ty: ptys[i], nparams: n };
         if w.walk(inner, target, false) {
             out.push("confined".to_string());
         } else {
@@ -889,4 +929,132 @@ pub fn to_json(a: &Analysis) -> String {
     }
     o.push('}');
     o
+}
+
+// ===========================================================================
+// SPEC §6.2 regression witnesses
+// ===========================================================================
+//
+// Each case below is a two-way witness for ONE sentence of §6.2, written so
+// that reverting the rule it pins flips exactly that case and no control. The
+// controls are here for the reason the rules are: a confinement checker that
+// knows LESS about its subject reports MORE escapes, so a suite of
+// `escapes`-only expectations passes against a checker that has stopped
+// allowing anything at all.
+#[cfg(test)]
+mod spec_6_2 {
+    use super::*;
+    use crate::elaborate::elaborate_corpus;
+
+    // Int and structural records only: no corpus dependency, so a change to
+    // `examples/` cannot silently retarget these.
+    const SRC: &str = r#"
+(defn k2 [] [(f (-> Int Int)) (n Int)] Int
+  (f n))
+(defn keeper [] [(g (-> Int Int))] (-> Int Int)
+  g)
+(defn p-value-field [] [(caps {emit (-> Int Int) secret Int})] Int
+  (. caps secret))
+(defn p-fun-field [] [(caps {emit (-> Int Int) secret Int})] (-> Int Int)
+  (. caps emit))
+(defn p-field-in-escaping-pos [] [(caps {emit (-> Int Int) secret Int})] (-> Int Int)
+  (keeper (fn [(s Int)] (. caps secret))))
+(defn p-spine [] [(caps {emit (-> Int Int) secret Int})] (-> Int Int)
+  (fn [(x Int)] ((. caps emit) x)))
+(defn p-spine-field [] [(caps {emit (-> Int Int) secret Int})] (-> Int Int)
+  (fn [(x Int)] (. caps secret)))
+(defn p-partial-callee [] [(f (-> Int Int))] (-> Int Int)
+  (k2 f))
+(defn p-partial-blessed [] [(f (-> Int Int))] (-> Int Int)
+  (k2 (fn [(x Int)] (f x))))
+(defn p-complete-callee [] [(f (-> Int Int))] Int
+  (k2 f 3))
+(defn p-complete-blessed [] [(f (-> Int Int))] Int
+  (k2 (fn [(x Int)] (f x)) 3))
+(defn p-curried [] [(g (-> Int (-> Int Int)))] (-> Int Int)
+  (g 1))
+(defn p-bare [] [(f (-> Int Int))] (-> Int Int)
+  f)
+"#;
+
+    fn verdicts(name: &str) -> Vec<String> {
+        let files = vec![("p62.oath".to_string(), SRC.to_string())];
+        let store = elaborate_corpus(&files).expect("probe corpus must elaborate");
+        let def = store.def_by_name.get(name).expect("probe definition must exist");
+        confinement_of(&store, &sha256_hex(&canonical_bytes(def)))
+    }
+
+    /// §6.2: "Projection of a VALUE-TYPED field `(. f field)` WITHOUT
+    /// application is allowed when not under an inner lambda AND the field's
+    /// declared type is free of function types."
+    ///
+    /// FAILS IF: projection-without-application is treated as an escape
+    /// unconditionally, or the field's declared type is not consulted.
+    #[test]
+    fn a_value_typed_field_may_be_projected_without_application() {
+        assert_eq!(verdicts("p-value-field"), vec!["confined"]);
+        // The control: "A FUNCTION-TYPED field so projected is the authority
+        // itself, which is why applying it is what bounds its lifetime."
+        assert_eq!(verdicts("p-fun-field"), vec!["escapes"]);
+    }
+
+    /// §6.2: "The inner-lambda restriction is the one the application rules
+    /// carry, and for the same reason: a closure mentioning the field captures
+    /// the whole RECORD."
+    ///
+    /// FAILS IF: the value-typed-field rule drops its `not under an inner
+    /// lambda` conjunct. The lambda here is passed at a position whose
+    /// metadata says `escapes`, so it is NOT blessed and the flag stays set.
+    #[test]
+    fn a_value_typed_field_projected_under_an_unblessed_lambda_escapes() {
+        assert_eq!(verdicts("p-field-in-escaping-pos"), vec!["escapes"]);
+    }
+
+    /// §6.2: "THE ANALYSED PARAMETERS ARE THE BODY'S LEADING `lam` SPINE, NOT
+    /// THE DECLARED PARAMETER LIST, and the two differ whenever a body is
+    /// itself a closure." One entry is always present per analysed parameter,
+    /// so the VECTOR LENGTH is part of the claim.
+    ///
+    /// FAILS IF: `nparams` comes from the per-name declared parameter list.
+    /// Both bodies are one-parameter closures over a capability record; keyed
+    /// on the declared list the spine is under-stripped, the capability use
+    /// lands under what looks like an inner lambda, and both report a
+    /// one-entry `escapes`.
+    #[test]
+    fn the_analysed_parameters_are_the_bodys_lam_spine() {
+        assert_eq!(verdicts("p-spine"), vec!["confined", ""]);
+        assert_eq!(verdicts("p-spine-field"), vec!["confined", ""]);
+    }
+
+    /// §6.2 COMPLETENESS: "Each is allowed only when the application is
+    /// COMPLETE at that callee's analysed arity: it must supply at least as
+    /// many arguments as the callee has analysed parameters." §6.2 names both
+    /// of these leaks itself.
+    ///
+    /// FAILS IF: the completeness gate is dropped from the referenced-callee
+    /// rule or from the blessed-closure rule — each then reports `confined`.
+    #[test]
+    fn an_incomplete_call_is_not_a_confined_call() {
+        assert_eq!(verdicts("p-partial-callee"), vec!["escapes"]);
+        assert_eq!(verdicts("p-partial-blessed"), vec!["escapes"]);
+        // The controls that make the gate a MEASUREMENT rather than a refusal:
+        // the same two bodies, completed, stay `confined`.
+        assert_eq!(verdicts("p-complete-callee"), vec!["confined"]);
+        assert_eq!(verdicts("p-complete-blessed"), vec!["confined"]);
+    }
+
+    /// §6.2: "A partial application of a curried capability — or a capability
+    /// whose result is function-valued — is a closure DERIVED from the
+    /// capability"; and "A bare occurrence of the target variable is an
+    /// escape." Controls on the rules the repairs did not touch.
+    #[test]
+    fn the_untouched_rules_still_hold() {
+        assert_eq!(verdicts("p-curried"), vec!["escapes"]);
+        assert_eq!(verdicts("p-bare"), vec!["escapes"]);
+        // A complete call at a `confined` position with a data result: the
+        // ordinary allowed case, and the callee whose vector the rules above
+        // read.
+        assert_eq!(verdicts("k2"), vec!["confined", ""]);
+        assert_eq!(verdicts("keeper"), vec!["escapes"]);
+    }
 }

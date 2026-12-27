@@ -2899,3 +2899,48 @@ transfers unchanged.
 The disposition — whether §5's sentence narrows to definition scope or the kernels
 widen to property scope, and what each costs — is on #215. Not restated here: it
 is the part that moves.
+
+---
+
+## §6.2 confinement: three divergences, all closed by a blind repair round
+
+The last three standing confinement divergences were closed in one round
+(`docs/experiments/blind-confinement-62-repair.md`). Recorded here for the
+N-version property rather than for the fix: what each divergence COST the
+project is that it was invisible to the gate every push runs.
+
+    divergence                  reference   oathrs (before)   corpus witness
+    -----------------------------------------------------------------------
+    value-typed field projected  confined    escapes           gh-webhook
+    bare, and the type-variable
+    field case with it
+    analysed (spine) arity vs    confined    escapes           NONE
+    declared parameter list
+    COMPLETENESS of a call that  escapes     confined          NONE
+    hands over the capability
+
+**Only the first had a corpus witness, and check 5 — which compares the
+analyses — runs in FULL mode only.** So the one divergence the fixtures could
+see was invisible to the push gate, and the other two were invisible to
+everything. Two of the three are also the UNSOUND direction: the pre-repair
+kernel branded `confined` a body that retains the capability past the call.
+
+**The declared-arity reading was not well defined, which is stronger than
+saying it disagreed with §6.2.** One object, hash `41dbe899d561`, bound under
+two aliases in a single source file — `[(c R)] (-> Int Int)` returning a closure
+and `[(c R) (y Int)] Int`:
+
+    aliases declared 1-param first:   ['confined', '']
+    aliases declared 2-param first:   ['escapes']
+
+Same bytes, different values, different vector LENGTHS, decided by source order.
+§8.1 puts verdict fields under the HASH and naming fields under the ALIAS, and
+`param_names` is an alias field; reading arity from it made the verdict a fact
+about the file instead of about the object. The reference answers `confined` in
+both orders; the repaired kernel now does too.
+
+**Still open, same root cause, filed rather than fixed:** §6.1's termination
+analysis takes `n` from the same alias field, and the two kernels read it
+differently. No termination verdict is known to diverge — a recursive
+closure-bodied definition was constructed and both kernels answer `unknown` —
+so it is a latent divergence in code, not an observed one in a verdict. #218.
