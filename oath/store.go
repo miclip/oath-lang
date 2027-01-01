@@ -431,6 +431,47 @@ func (s *Store) NameOf(h string) string {
 	return "#" + shortHash(h)
 }
 
+// NamingAlias returns the naming record SPEC §7.1 derives every name-derived
+// SMT symbol from: the LEXICOGRAPHICALLY LEAST name currently bound to h,
+// together with THAT alias's own naming fields. If no name is bound (a
+// superseded dependency), the object's own stored metadata naming is used, so
+// the result is total.
+//
+// This is the single authority for the question, and it exists because the
+// alternative is not "a slightly different name" but SCRIPT BYTES that are a
+// function of publication order: one object can be bound under several names
+// (§8.1), and a kernel reading whichever alias its by-hash index happens to
+// hold emits a different symbol depending only on which alias was written
+// last. §7.2 fixtures those bytes.
+//
+// It returns the name and the record TOGETHER on purpose. Resolving the name
+// from one alias and the constructor names from another emits a declaration no
+// alias describes — the sort would be named for one binding and its
+// constructors for a different one. Callers must take both from here.
+func (s *Store) NamingAlias(h string, m *Meta) (string, *AliasNaming) {
+	own := &AliasNaming{
+		TyVarNames: m.TyVarNames,
+		CtorNames:  m.CtorNames,
+		PropNames:  m.PropNames,
+		ParamNames: m.ParamNames,
+	}
+	best := ""
+	for n, nh := range s.Names() {
+		if nh == h && (best == "" || n < best) {
+			best = n
+		}
+	}
+	if best == "" || best == m.Name {
+		return m.Name, own
+	}
+	if a, ok := m.Aliases[best]; ok && a != nil {
+		return best, a
+	}
+	// Bound to h but carrying no alias record: the naming fields the object was
+	// stored with are the only ones available.
+	return best, own
+}
+
 // FindCtor resolves a constructor name to (ADT hash, constructor index),
 // searching only ADTs currently pointed at by the name index.
 func (s *Store) FindCtor(name string) (string, int, bool) {

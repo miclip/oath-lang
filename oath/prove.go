@@ -733,7 +733,10 @@ func (c *smtCtx) ensureDT(h string, args []Ty) (*dtInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := smtName(m.Name)
+	// SPEC §7.1: the sort name and this object's constructor names BOTH come
+	// from the naming alias, and from the same record.
+	aliasName, naming := c.st.NamingAlias(h, m)
+	name := smtName(aliasName)
 	for i := range args {
 		s, err := c.sortOf(&args[i])
 		if err != nil {
@@ -746,7 +749,7 @@ func (c *smtCtx) ensureDT(h string, args []Ty) (*dtInfo, error) {
 	c.dtBySort[name] = dt
 	var ctorDecls []string
 	for ci := range d.Ctors {
-		cn := smtName(m.CtorNames[ci]) + "_" + name
+		cn := smtName(naming.CtorNames[ci]) + "_" + name
 		dt.ctors = append(dt.ctors, cn)
 		fields := instCtorFields(d, h, args, ci)
 		var sels, sorts, parts []string
@@ -775,7 +778,15 @@ func (c *smtCtx) ensureFn(h string, d *Def, args []Ty) (smtVal, error) {
 	if v, ok := c.fns[key]; ok {
 		return v, nil
 	}
-	name := "fn_" + smtName(c.st.NameOf(h))
+	// SPEC §7.1: derived from the naming alias, not from NameOf's display name
+	// (which suffixes an unnamed object with @<shorthash>) and not from
+	// whichever alias a by-hash index holds.
+	fnMeta, err := c.st.GetMeta(h)
+	if err != nil {
+		return smtVal{}, err
+	}
+	fnAlias, _ := c.st.NamingAlias(h, fnMeta)
+	name := "fn_" + smtName(fnAlias)
 	ty := substTy(d.Ty, args)
 	var argSorts []string
 	cur := ty

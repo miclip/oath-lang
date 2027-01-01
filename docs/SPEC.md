@@ -1320,13 +1320,46 @@ reproducibility (given the same solver):
 - Record sorts are named `Rec_<field>_<sort>...` in canonical field order and
   declared as single-constructor datatypes. Field selectors are
   `mk_<recordSort>_<field>`.
-- Data sort names start with sanitized metadata definition name plus sanitized
-  type-argument sorts. Constructor names are sanitized constructor metadata
-  plus `_` plus the data sort name. Selector names are `<constructor>_<fieldIndex>`.
-- Declared function symbols are `fn_` plus the sanitized metadata definition
-  name plus sanitized type-argument sorts, `_`-joined (`fn_length_Int`;
-  monomorphic `fn_spin`). The prefix keeps function symbols from colliding
-  with sort or constructor names under sanitization.
+- **THE NAMING ALIAS — the one name every symbol below is derived from.**
+  A name is per-OBJECT metadata and an object may be bound under SEVERAL names
+  (§8.1), so "the metadata definition name" does not by itself denote one
+  string. THE NAMING ALIAS OF A STORED OBJECT IS THE LEXICOGRAPHICALLY LEAST
+  NAME CURRENTLY BOUND TO ITS HASH, compared bytewise over the name as
+  published, BEFORE sanitization; if NO name is currently bound to that hash —
+  reachable for a superseded dependency — it is the object's own stored
+  metadata name, so the rule is total. Where a rule below derives a symbol from "the
+  metadata definition name", "the constructor metadata" or any other naming
+  field, it means THAT alias's record and never whichever alias a kernel's
+  by-hash index happens to hold. ALL name-derived components of one object's
+  declaration come from that ONE record: taking a sort name from one alias and
+  its constructor names from another would emit a declaration no alias
+  describes.
+
+  This is forced by the same argument as §6's analysed parameters, one layer
+  out. Two names declaring one object are one hash, so a kernel keying a symbol
+  on the alias it happens to hold emits SCRIPT BYTES determined by nothing but
+  the order the aliases were published in — and §7.2 fixtures those bytes.
+  Choosing the least name makes the symbol a function of the object's live NAME
+  SET rather than of publication order.
+
+  **WHAT THIS DOES AND DOES NOT MAKE SCRIPT BYTES A FUNCTION OF.** It does NOT
+  make them a function of the hash. Binding a new alias that sorts earlier, or
+  repointing the least one away, changes the naming alias and therefore the
+  bytes, while the object and every verdict about it are unchanged. Script
+  bytes are a function of (the definition, the live name set, the solver
+  version, the rlimit) — so §10's byte comparison is between kernels reading
+  the SAME store, and a script hash is never evidence of identity. A symbol
+  carries no meaning beyond its script: renaming one consistently throughout a
+  script leaves an alpha-equivalent problem, which is why this rule is free to
+  fix a convention rather than obliged to encode identity.
+- Data sort names start with the naming alias's sanitized definition name plus
+  sanitized type-argument sorts. Constructor names are that same alias record's
+  sanitized constructor metadata plus `_` plus the data sort name. Selector
+  names are `<constructor>_<fieldIndex>`.
+- Declared function symbols are `fn_` plus the naming alias's sanitized
+  definition name plus sanitized type-argument sorts, `_`-joined
+  (`fn_length_Int`; monomorphic `fn_spin`). The prefix keeps function symbols
+  from colliding with sort or constructor names under sanitization.
 - Byte form of a constructor declaration: `(<ctor> <selectors...>)` with
   selectors space-joined after a leading space — a NULLARY constructor
   therefore renders with a trailing space, `(Nil_List_Int )`. Scripts are

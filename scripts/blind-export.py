@@ -124,6 +124,19 @@ FORBIDDEN_BY_SECTION = {
     # oath/ takes the spine in all ten sites that need an arity, so shipping it
     # would hand over the answer outright.
     "6.1r": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
+    # §7.1 NAMING-ALIAS REPAIR. Same forbidden set and the same reason: `oath/`
+    # carries `Store.NamingAlias`, which IS the rule under repair, and the three
+    # call sites that read it. FORBIDDEN_CONTENT pins the identifier so a stray
+    # copy is caught in the produced tree.
+    #
+    # THIS ROUND'S WITNESS SURFACE CARRIES THE ANSWER, unlike 6.1r's, and that is
+    # deliberate rather than an oversight to be repaired here. The fixtures ARE
+    # the conformance target a repair round converges on, and
+    # fixtures/prove/scripts/rle-encode-0.smt2 shows the chosen symbol in plain
+    # text. So a 7.1r round can support a REPAIR claim and cannot support a
+    # DERIVATION claim; the round record must say so rather than let a reader
+    # infer that §7.1 was shown to determine the rule unaided.
+    "7.1r": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
 }
 
 SURFACES = {
@@ -252,6 +265,10 @@ SURFACES = {
     # a genuine answer key for everything ELSE the kernel computes, which is
     # exactly what a repair round wants them to be.
     "6.1r": ([], ["oathrs/", "fixtures/", "examples/", "apps/"]),
+    # §7.1: same trees as 6.1r. The difference is epistemic, not structural —
+    # see the note on the "7.1r" key above for why these witnesses disclose the
+    # answer and why that is correct for a repair round.
+    "7.1r": ([], ["oathrs/", "fixtures/", "examples/", "apps/"]),
 }
 
 # NORMATIVE DATA: incorporated by reference, schema and interpretation defined in
@@ -320,6 +337,12 @@ FORBIDDEN_CONTENT = [
     # green over exactly the leak it was built to catch.
     "func analysedParams",
     "func lambdaBinders",
+    # The naming-alias authority (§7.1 rounds). This is the single function that
+    # answers which of an object's names an SMT symbol comes from, so a copy of
+    # it in the dispatch root hands over the whole repair. Pinned on the bare
+    # identifier rather than its full signature: the hazard is a stray copy
+    # anywhere, including a call site or a test, not only the declaration.
+    "NamingAlias",
     "licenseModel = map[string]grants",
     "Co-Authored-By",
 ]
