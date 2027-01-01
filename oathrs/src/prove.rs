@@ -358,7 +358,12 @@ fn head_fn_hash(head: &Term, def_hash: &str) -> Option<(String, Vec<Ty>)> {
 /// requirement: only a total function's defining equation is a theorem at every
 /// argument, §7.2).
 fn one_param_rec_total(store: &Store, hash: &str) -> bool {
-    matches!(store.func_by_hash.get(hash), Some(fi) if fi.param_names.len() == 1)
+    // "ONE parameter" is the ANALYSED arity (SPEC §6) — the `lam` spine's
+    // length. The unfolding this gate admits binds exactly ONE SMT constant
+    // (`strip_lams(body, 1)` below), so reading a declared `1` off an alias
+    // while the spine carries two would translate a body with a free de Bruijn
+    // variable.
+    matches!(store.analysed_arity(hash), Some(1))
         && is_recursive(store, hash)
         && is_total(store, hash)
 }
@@ -469,17 +474,6 @@ fn is_total(store: &Store, hash: &str) -> bool {
 fn is_measure(store: &Store, hash: &str) -> bool {
     let mut v = HashSet::new();
     termination(store, hash, &mut v) == Term5::Measure
-}
-
-fn strip_lams(body: &Term, n: usize) -> &Term {
-    let mut t = body;
-    for _ in 0..n {
-        match t {
-            Term::Lam { a, .. } => t = a,
-            _ => break,
-        }
-    }
-    t
 }
 
 fn fmt_int(n: &num_bigint::BigInt) -> String {
@@ -695,7 +689,13 @@ impl<'a> Cx<'a> {
         if self.fun_decls.contains_key(&id) {
             return id;
         }
-        let n = self.store.func_by_hash.get(hash).unwrap().param_names.len();
+        // SPEC §6: the declared arity of the signature this `declare-fun`
+        // emits is the ANALYSED arity. §6 is explicit that this is the quantity
+        // it binds in §7.2 — "the quantity it miscomputes is a relation
+        // environment in §6.1 and an SMT SIGNATURE in §7.2" — and the signature
+        // must agree with the axiom (`build_axiom`) and with every call site
+        // (`tr_call`), all of which now read the same one source.
+        let n = self.store.analysed_arity(hash).unwrap();
         let fty = match self.store.def_by_hash.get(hash) {
             Some(Def::Func { ty, .. }) => ty.clone(),
             _ => unreachable!(),
@@ -735,7 +735,10 @@ impl<'a> Cx<'a> {
             return;
         }
         self.axiomatized.insert(id.to_string());
-        let n = self.store.func_by_hash.get(hash).unwrap().param_names.len();
+        // The defining equation is "asserted as a quantified axiom over the
+        // top-level parameters" (§7.2) — the ANALYSED parameters (§6), matching
+        // the arity `register_fun` declared and the spine stripped below.
+        let n = self.store.analysed_arity(hash).unwrap();
         let (body, fty) = match self.store.def_by_hash.get(hash) {
             Some(Def::Func { body, ty, .. }) => (body.clone(), ty.clone()),
             _ => return,
@@ -988,7 +991,11 @@ impl<'a> Cx<'a> {
             // (e.g. `one-two-three`); anything else is a bare function value,
             // outside the fragment.
             Term::Ref { hash, tyargs } => {
-                let n = self.store.func_by_hash.get(hash).map(|fi| fi.param_names.len());
+                // NULLARY at the ANALYSED arity (§6): a definition whose body
+                // is a closure has a non-empty spine, so a bare reference to it
+                // is a partial application — "outside the provable fragment"
+                // (§7.2) — however many parameters its alias declares.
+                let n = self.store.analysed_arity(hash);
                 if n == Some(0) {
                     self.tr_call(hash, tyargs, &[], env, tyenv, self_hash, self_tyargs)
                 } else {
@@ -996,7 +1003,7 @@ impl<'a> Cx<'a> {
                 }
             }
             Term::SelfRef { tyargs } => {
-                let n = self.store.func_by_hash.get(self_hash).map(|fi| fi.param_names.len());
+                let n = self.store.analysed_arity(self_hash);
                 if n == Some(0) {
                     let sh = self_hash.to_string();
                     self.tr_call(&sh, tyargs, &[], env, tyenv, self_hash, self_tyargs)
@@ -1185,7 +1192,11 @@ impl<'a> Cx<'a> {
         self_tyargs: &[Ty],
     ) -> Result<(String, Ty), ()> {
         let cargs: Vec<Ty> = tyargs.iter().map(|t| apply_tyenv(t, tyenv)).collect();
-        let n = self.store.func_by_hash.get(hash).ok_or(())?.param_names.len();
+        // SPEC §7.2: "Calls must be fully applied. Partial application and
+        // over-application are outside the provable fragment." FULL is at the
+        // callee's ANALYSED arity (§6) — the same count `register_fun` declares
+        // the symbol at, so a complete call and its signature cannot disagree.
+        let n = self.store.analysed_arity(hash).ok_or(())?;
         if args.len() != n {
             return Err(()); // partial or over-application: outside fragment
         }
@@ -2467,7 +2478,10 @@ impl<'a> Prover<'a> {
         if !is_measure(self.store, def_hash) {
             return Ok(false);
         }
-        let n = self.store.func_by_hash.get(def_hash).map(|fi| fi.param_names.len()).unwrap_or(0);
+        // SPEC §7.2 recursion induction, POSITIONAL case: "`dParams` = the
+        // function's ANALYSED ARITY, §6 — the leading `lam` spine's length,
+        // never the declared parameter list".
+        let n = self.store.analysed_arity(def_hash).unwrap_or(0);
         let fty = match self.store.def_by_hash.get(def_hash) {
             Some(Def::Func { ty, .. }) => ty.clone(),
             _ => return Ok(false),
@@ -4719,7 +4733,10 @@ fn collect_self_sites(
     let store: &Store = cx.store;
     let (body, tyvars, n) = match store.def_by_hash.get(def_hash) {
         Some(Def::Func { body, tyvars, .. }) => {
-            let n = store.func_by_hash.get(def_hash).map(|fi| fi.param_names.len()).unwrap_or(0);
+            // §6.1.1 step 1 strips "the parameter lambdas" — the ANALYSED
+            // parameters (§6). `param_env` is built at this width by both
+            // callers, and the guard below rejects any disagreement.
+            let n = store.analysed_arity(def_hash).unwrap_or(0);
             (body.clone(), *tyvars, n)
         }
         _ => return None,
@@ -4966,7 +4983,10 @@ pub fn measure_terminates(store: &Store, hash: &str) -> bool {
 fn measure_terminates_inner(store: &Store, hash: &str) -> bool {
     let (body, fty, tyvars, n) = match store.def_by_hash.get(hash) {
         Some(Def::Func { body, ty, tyvars, .. }) => {
-            let n = store.func_by_hash.get(hash).map(|fi| fi.param_names.len()).unwrap_or(0);
+            // §6.1.1 step 1: "Strip the parameter lambdas. Declare each
+            // parameter as an SMT constant" — the ANALYSED parameters (§6), so
+            // a measure can range over a closure body's own binders too.
+            let n = store.analysed_arity(hash).unwrap_or(0);
             (body.clone(), ty.clone(), *tyvars, n)
         }
         _ => return false,
@@ -7117,5 +7137,107 @@ mod tests {
             "the probe discharges at least one subgoal of this corpus: {:?}",
             recs
         );
+    }
+}
+
+// ===========================================================================
+// SPEC §6 / §7.2 — the ANALYSED PARAMETERS as the SMT SIGNATURE
+// ===========================================================================
+//
+// §6 binds the proof search to the same basis as the §6 verdicts: "This binds
+// §7.2's proof search exactly as it binds the verdicts below … because the
+// quantity it miscomputes is a relation environment in §6.1 and an SMT SIGNATURE
+// in §7.2."
+//
+// These are PURE — `direct_script` builds the script BYTES without running z3 —
+// so they need no solver on PATH, and they check the signature directly rather
+// than inferring it from an outcome. They are purpose-built for the reason the
+// §6 probes in `analyze.rs` are: no definition in the committed corpus has a
+// body whose `lam` spine is longer than its declared parameter list, so the
+// proof ledger is green against either basis.
+#[cfg(test)]
+mod spec_7_2_analysed_params {
+    use super::*;
+    use crate::elaborate::elaborate_corpus;
+
+    /// One object, two declared arities (§6's own example). `rec-sum` is
+    /// RECURSIVE, so §7.2 declares it with `declare-fun` and asserts its
+    /// defining equation — both at the arity under test. It is structurally
+    /// total (descent at surface position 1), so the axiom is actually emitted
+    /// and no solver is consulted to decide totality.
+    const CURRIED: &str = r#"
+(data Ints [] (NilI) (ConsI Int Ints))
+(defn rec-sum [] [(acc Int)] (-> Ints Int)
+  (fn [(xs Ints)]
+    (match xs
+      ((NilI) acc)
+      ((ConsI h t) (rec-sum (+ acc h) t))))
+  (prop nil-is-acc [(a Int)] (== (rec-sum a (NilI)) a)))"#;
+    const FLAT: &str = r#"
+(data Ints [] (NilI) (ConsI Int Ints))
+(defn rec-sum [] [(acc Int) (xs Ints)] Int
+  (match xs
+    ((NilI) acc)
+    ((ConsI h t) (rec-sum (+ acc h) t)))
+  (prop nil-is-acc [(a Int)] (== (rec-sum a (NilI)) a)))"#;
+
+    fn script_of(src: &str) -> (String, String) {
+        let store = elaborate_corpus(&[("p72.oath".to_string(), src.to_string())])
+            .expect("probe corpus must elaborate");
+        let hash = store.func_by_name.get("rec-sum").expect("defined").hash.clone();
+        let prop = match store.def_by_hash.get(&hash) {
+            Some(Def::Func { props, .. }) => props[0].clone(),
+            _ => panic!("not a func"),
+        };
+        let script = Prover::new(&store)
+            .direct_script(&hash, &prop, &[])
+            .expect("the goal is a COMPLETE call at the analysed arity, so it is in the fragment")
+            .0;
+        (hash, script)
+    }
+
+    /// §7.2: the defining equation "is asserted as a quantified axiom over the
+    /// top-level parameters" — the ANALYSED parameters (§6). The declaration,
+    /// the axiom's binder list and the goal's call must all stand at that one
+    /// arity.
+    ///
+    /// FAILS IF: the arity comes from the declared parameter list. For the
+    /// curried spelling that is 1, so the symbol would be declared as
+    /// `(declare-fun fn_rec_sum (Int) (Array Ints Int))` — a unary function
+    /// returning an ARRAY, because the uncounted parameter stays in the result
+    /// type — the body translation would meet an unstripped `lam` and fail, and
+    /// the two-argument call in the property would be rejected as
+    /// over-application, leaving the goal outside the fragment (`direct_script`
+    /// returns `None` and the `expect` above fires).
+    #[test]
+    fn the_smt_signature_is_the_analysed_arity() {
+        let (_, script) = script_of(CURRIED);
+        assert!(
+            script.contains("(declare-fun fn_rec_sum (Int Ints) Int)"),
+            "both analysed parameters are in the signature:\n{}",
+            script
+        );
+        assert!(
+            script.contains("(forall ((p0 Int) (p1 Ints))"),
+            "the defining axiom quantifies over both:\n{}",
+            script
+        );
+    }
+
+    /// The §6 claim in its decidable form: a proof outcome is a fact about the
+    /// HASH, so one object reached through either alias must produce the SAME
+    /// script bytes. Script bytes are the right comparison because §7.2 fixtures
+    /// pin outcomes per script (§10.5) — equal bytes under a pinned solver are
+    /// equal outcomes.
+    ///
+    /// FAILS IF: any §7.2 arity reads the per-NAME declared list — the two
+    /// spellings then differ in signature, in axiom, or in whether the goal is
+    /// in the fragment at all, whatever each concludes.
+    #[test]
+    fn one_object_two_aliases_one_script() {
+        let (hc, sc) = script_of(CURRIED);
+        let (hf, sf) = script_of(FLAT);
+        assert_eq!(hc, hf, "the premise: one object, one hash");
+        assert_eq!(sc, sf, "one hash, one script");
     }
 }

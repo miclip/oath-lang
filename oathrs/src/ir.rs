@@ -123,6 +123,54 @@ pub enum Def {
 }
 
 // ---------------------------------------------------------------------------
+// The ANALYSED PARAMETERS (SPEC §6)
+// ---------------------------------------------------------------------------
+
+/// SPEC §6: "THE ANALYSED PARAMETERS OF A DEFINITION ARE ITS BODY'S LEADING
+/// `lam` SPINE, NOT THE DECLARED PARAMETER LIST, and the two differ whenever a
+/// body is itself a closure." Returns the spine's binder types in surface order
+/// together with the body obtained by STRIPPING the spine.
+///
+/// This lives beside the hashed structures on purpose. §6 forces the basis from
+/// identity, not from taste: "a verdict is a fact about the HASH (§8.1), the
+/// hashed definition is a type and a body with no parameter count in it, and
+/// declared arity lives in the per-NAME alias record", so one object bound under
+/// two names declaring different arities would otherwise "demand different
+/// answers for the same bytes". The spine is IN the hashed bytes; the declared
+/// list is not. Every §6 verdict and every §7.2 proof outcome reads its
+/// parameters from here, so there is exactly one answer per hash.
+pub fn lam_spine(body: &Term) -> (Vec<&Ty>, &Term) {
+    let mut tys = Vec::new();
+    let mut t = body;
+    while let Term::Lam { ty, a } = t {
+        tys.push(ty);
+        t = a;
+    }
+    (tys, t)
+}
+
+/// SPEC §6: "`nparams` is the length of that spine, and the ANALYSED ARITY of a
+/// definition is `nparams`." Where §6 or §7.2 "needs 'the parameters', 'the
+/// parameter count' or 'the arity' of a definition, it means these and never the
+/// declared list."
+pub fn analysed_arity_of(body: &Term) -> usize {
+    lam_spine(body).0.len()
+}
+
+/// Strip `n` leading `lam` binders. With `n` the ANALYSED ARITY (§6) this
+/// removes the whole spine and leaves the body the analyses walk.
+pub fn strip_lams(body: &Term, n: usize) -> &Term {
+    let mut t = body;
+    for _ in 0..n {
+        match t {
+            Term::Lam { a, .. } => t = a,
+            _ => break,
+        }
+    }
+    t
+}
+
+// ---------------------------------------------------------------------------
 // O1 binary encoding (SPEC §1.1-1.2)
 // ---------------------------------------------------------------------------
 

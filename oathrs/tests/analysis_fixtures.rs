@@ -1,6 +1,9 @@
-//! SPEC §6.2 over the WHOLE conformance corpus, checked against
+//! SPEC §6.1 and §6.2 over the WHOLE conformance corpus, checked against
 //! `fixtures/analyses/*.json` — which §10 names as the witness for obligation 4,
-//! "Termination and confinement verdicts match."
+//! "Termination and confinement verdicts match." BOTH halves of that sentence
+//! are checked here, over one elaboration of one corpus, because they share a
+//! basis: §6's ANALYSED PARAMETERS. A change to that basis moves both verdicts,
+//! and a suite watching only one of them would report the other clean.
 //!
 //! WHY THIS EXISTS SEPARATELY FROM THE UNIT WITNESSES IN `analyze.rs`. Those pin
 //! each SENTENCE of §6.2 on a minimal body, with a control per rule; they say
@@ -22,9 +25,13 @@
 //! parameter", and the length is the `lam`-spine length, not a declared arity).
 
 use oathrs::analyze::confinement_of;
+#[cfg(feature = "prove")]
+use oathrs::analyze::termination;
 use oathrs::elaborate::elaborate_corpus;
 use oathrs::hash::sha256_hex;
 use oathrs::ir::{canonical_bytes, Def};
+#[cfg(feature = "prove")]
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -131,4 +138,84 @@ fn every_definitions_confinement_vector_matches_its_fixture() {
          analysed nothing would also report zero mismatches"
     );
     assert!(mismatches.is_empty(), "confinement disagreements:\n  {}", mismatches.join("\n  "));
+}
+
+/// `fixtures/analyses/<name>.json`, read for its `termination` value. The field
+/// is always present for a function (`to_json` emits it unconditionally), so an
+/// absent key is a fixture defect rather than a spelling of "no verdict" — which
+/// is why this returns a `String` where the confinement reader returns an
+/// `Option`.
+fn fixture_termination(name: &str) -> String {
+    let path = Path::new(ROOT).join("fixtures/analyses").join(format!("{name}.json"));
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!("fixtures/analyses/{name}.json is committed and must be readable: {e}")
+    });
+    let key = "\"termination\": \"";
+    let at = text
+        .find(key)
+        .unwrap_or_else(|| panic!("fixtures/analyses/{name}.json carries no termination verdict"));
+    let rest = &text[at + key.len()..];
+    rest[..rest.find('"').expect("termination value is a quoted string")].to_string()
+}
+
+/// The §6.1 half of §10 obligation 4. §6.1's arity is the ANALYSED one (§6), and
+/// it is both the WIDTH of every relation and the POSITION SET the lexicographic
+/// search ranges over, so a kernel that miscomputed it would under-report
+/// `structural` here.
+///
+/// WHAT IT CANNOT SEE, stated because the count assertion below looks like
+/// coverage and is not: in this corpus no definition's body is a closure, so
+/// every declared parameter list and every `lam` spine have equal length. This
+/// check is therefore green against a kernel taking its arity from either
+/// source. The basis itself is witnessed by the purpose-built probes in
+/// `analyze.rs`'s `spec_6_analysed_params`; what this adds is that the rules, as
+/// implemented, still reproduce every RECORDED verdict.
+///
+/// REQUIRES THE SOLVER HOST, and that is §6.1.1's own rule rather than a test
+/// convenience: "A kernel with no solver host available takes the conservative
+/// branch (no `measure` verdict)." Without the `prove` feature every
+/// `measure`-total definition reads `unknown`, and so does every definition
+/// referencing one, so the recorded verdicts are not the obligation a
+/// solverless build carries. The confinement half above is solver-free and runs
+/// in both builds.
+///
+/// FAILS IF: any definition's termination verdict differs from its fixture.
+#[cfg(feature = "prove")]
+#[test]
+fn every_definitions_termination_verdict_matches_its_fixture() {
+    let store = elaborate_corpus(&corpus_files()).expect("the corpus must elaborate");
+    let mut checked = 0usize;
+    let mut total = 0usize;
+    let mut mismatches: Vec<String> = Vec::new();
+
+    for (name, def) in store.def_by_name.iter() {
+        if matches!(def, Def::Data { .. }) {
+            continue;
+        }
+        let hash = sha256_hex(&canonical_bytes(def));
+        let mut visiting = HashSet::new();
+        let got = format!("{:?}", termination(&store, &hash, &mut visiting)).to_lowercase();
+        let want = fixture_termination(name);
+        checked += 1;
+        if got != "unknown" {
+            total += 1;
+        }
+        if got != want {
+            mismatches.push(format!("{name}: fixture {want} but computed {got}"));
+        }
+    }
+
+    // COUNT assertions, for the reason the confinement test carries them: a
+    // corpus that elaborated almost nothing, or a reader that returned the
+    // computed value back to itself, would report a clean sweep. The second
+    // bound makes the check discriminate — a checker that answered `unknown`
+    // everywhere would agree with no fixture, but one that answered the fixture
+    // by accident of an empty population would.
+    assert!(checked > 200, "only {checked} function definitions reached the check");
+    assert!(
+        total > 150,
+        "only {total} definitions got a TOTAL verdict; a checker that proved \
+         nothing terminating would not be measuring §6.1"
+    );
+    assert!(mismatches.is_empty(), "termination disagreements:\n  {}", mismatches.join("\n  "));
 }

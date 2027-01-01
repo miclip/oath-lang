@@ -2939,8 +2939,66 @@ Same bytes, different values, different vector LENGTHS, decided by source order.
 about the file instead of about the object. The reference answers `confined` in
 both orders; the repaired kernel now does too.
 
-**Still open, same root cause, filed rather than fixed:** §6.1's termination
-analysis takes `n` from the same alias field, and the two kernels read it
-differently. No termination verdict is known to diverge — a recursive
-closure-bodied definition was constructed and both kernels answer `unknown` —
-so it is a latent divergence in code, not an observed one in a verdict. #218.
+**Was filed as latent, turned out not to be.** §6.1's termination analysis took
+`n` from the same alias field. That was recorded here as a divergence in code
+with no verdict known to diverge, on the evidence of one constructed definition
+where both kernels answered `unknown`. The next section is what a second look
+found.
+
+## The arity basis reached §6.1 AND §7.2, and a proof outcome moved
+
+Same root cause as the §6.2 entry above, measured rather than inferred, and
+larger than it was filed as. The reference kernel takes the spine in all ten of
+its sites that need an arity and reads `ParamNames` only to pick display names.
+`oathrs` read `param_names.len()` in ten sites: one in `analyze.rs` (§6.1
+termination and §6.1.1 measure) and NINE in `prove.rs` (§7.2 proof search).
+
+**Termination.** One object `b42e5c67c50b`, two aliases, descent at surface
+position 1:
+
+    2-param alias first:   reference structural   oathrs structural
+    1-param alias first:   reference structural   oathrs unknown
+
+**A proof outcome.** `prove.rs`'s `register_fun` built the SMT `declare-fun`
+SIGNATURE from that arity and `build_axiom` stripped lams by it, so a wrong
+arity emitted a different script rather than mis-indexing one. Object
+`8883a31d9a0f`, one true property:
+
+    curried alias first:   reference PROVEN 1/1   oathrs 1/1 +
+    plain alias first:     reference PROVEN 1/1   oathrs 0/1 -
+
+No error, no timeout, converged after round 0. §10.5 requires proof outcomes to
+match; on that input they did not.
+
+**Why no gate saw either.** Of 366 stored function objects carrying both a
+confinement vector and a declared list, ZERO have lengths that differ (248
+live-name-reachable, also zero). No corpus definition's body is a closure, so
+the fixtures are green against a kernel using either basis and cannot disclose
+which is right. Both witnesses above are constructed, held back from the repair
+subject, and scored against reference verdicts measured beforehand.
+
+**The spec was wrong too, which is why this is not only a kernel entry.** §6.1
+never said `n` was the spine length, the rule was stated only inside §6.2 —
+under a heading about a different analysis — and §7.2 pushed the other way by
+taking `dParams` as "the function's arity" with nothing tying it to the spine.
+SPEC §6 now carries the definition once and §6.1, §6.1.1, §6.2 and §7.2 all
+derive from it.
+
+**The repair made the basis EXCLUSIVE rather than correct at ten call sites.**
+`FuncInfo::param_names` is deleted; arity comes from `Store::analysed_arity(hash)`
+derived from the hashed body. A later site cannot take the wrong basis because
+the field it would have to read does not exist.
+
+Verified: 14/14 held-back termination cases agree with the reference in BOTH
+source orders (pre-repair, 6 names across 3 objects diverged, every one of them
+order-dependent); the proof witness is 1/1 in both orders; 278/278 corpus
+analyses agree with the committed fixtures on termination and confinement;
+conformance checks 1-4 and 9 pass and the 618 direct-attempt scripts stay
+byte-identical. Mutating the single arity authority to under-count by one fails
+both new test modules, §6.2's completeness test and eight other prove tests,
+and drops the held-back set from 14/14 to 4/14; restoring returns every one.
+
+**Still open, same family, filed rather than fixed:** §7.1 derives an SMT
+function symbol from the per-NAME metadata name, and the by-hash index keeps
+whichever alias registered last — so for one object under two names the script
+BYTES still depend on publication order even though no verdict does. #219.

@@ -30,7 +30,17 @@ pub struct FuncInfo {
     pub tyvars: u32,
     pub ty: Ty,
     pub prop_names: Vec<String>,
-    pub param_names: Vec<String>,
+    // THE DECLARED PARAMETER LIST IS DELIBERATELY NOT RETAINED. SPEC §6 rules it
+    // out as the basis of every §6 verdict and every §7.2 proof outcome — "the
+    // ANALYSED PARAMETERS OF A DEFINITION ARE ITS BODY'S LEADING `lam` SPINE,
+    // NOT THE DECLARED PARAMETER LIST" — and a definition's arity is the only
+    // thing the list was ever read for here. Keeping it would leave a second,
+    // per-NAME answer to a question §6 says has exactly one per-HASH answer, and
+    // nothing would announce a later reader picking the wrong one. The spine is
+    // recovered from the hashed body by `Store::analysed_arity`. Declared
+    // parameter NAMES are surface syntax: they are consumed by `elab_defn` to
+    // build the de Bruijn context and do not survive elaboration, exactly as the
+    // canonical encoding (§1.2) does not carry them.
 }
 
 #[derive(Default, Clone)]
@@ -63,6 +73,23 @@ pub enum Elaborated {
 }
 
 impl Store {
+    /// SPEC §6: the ANALYSED ARITY of the definition stored at `hash` — the
+    /// length of its body's leading `lam` spine. `None` when `hash` names no
+    /// stored FUNCTION (a data hash, or nothing).
+    ///
+    /// THE ONE READER OF ARITY for every §6 analysis and for §7.2. It is keyed
+    /// on the HASH and derived from the hashed BODY, never from
+    /// `FuncInfo::param_names`: that field is the per-NAME declared list, and
+    /// §6 rules it out because one object can be bound under names declaring
+    /// different arities, which would make a verdict a function of publication
+    /// order rather than of the bytes.
+    pub fn analysed_arity(&self, hash: &str) -> Option<usize> {
+        match self.def_by_hash.get(hash) {
+            Some(Def::Func { body, .. }) => Some(crate::ir::analysed_arity_of(body)),
+            _ => None,
+        }
+    }
+
     fn lookup_var(ctx: &[String], name: &str) -> Option<u32> {
         for (p, n) in ctx.iter().enumerate().rev() {
             if n == name {
@@ -785,7 +812,6 @@ impl Store {
             tyvars: tyvars_count,
             ty,
             prop_names,
-            param_names: pnames.clone(),
         };
         Ok(Elaborated::Func { name, def, info })
     }

@@ -196,17 +196,6 @@ fn discharges(sites: &[&Site], positions: &[usize]) -> bool {
     false
 }
 
-fn strip_lams(body: &Term, n: usize) -> &Term {
-    let mut t = body;
-    for _ in 0..n {
-        match t {
-            Term::Lam { a, .. } => t = a,
-            _ => break,
-        }
-    }
-    t
-}
-
 pub fn termination(store: &Store, hash: &str, visiting: &mut HashSet<String>) -> Term5 {
     if visiting.contains(hash) {
         return Term5::Unknown; // conservative on cycles
@@ -215,8 +204,16 @@ pub fn termination(store: &Store, hash: &str, visiting: &mut HashSet<String>) ->
         Some(Def::Func { .. }) => store.def_by_hash.get(hash).unwrap(),
         _ => return Term5::Unknown,
     };
+    // SPEC §6.1: "Let `n` be the ANALYSED ARITY (§6) — the length of that
+    // spine, and never the declared parameter list. The initial relation
+    // environment maps each parameter binder to `eq(i)` for its parameter
+    // position". `n` is both the spine stripped off below and the WIDTH of every
+    // relation, so taking it from the per-name declared list would analyse a
+    // closure body against a short relation environment: the inner binders would
+    // be `nil`, the diagonal at the missing positions unknown, and the
+    // lexicographic search would report `unknown` for a body that descends.
     let (body, n) = match def {
-        Def::Func { body, .. } => (body, store.func_by_hash.get(hash).unwrap().param_names.len()),
+        Def::Func { body, .. } => (body, analysed_arity_of(body)),
         _ => unreachable!(),
     };
     let inner = strip_lams(body, n);
@@ -265,33 +262,6 @@ pub fn termination(store: &Store, hash: &str, visiting: &mut HashSet<String>) ->
 // ===========================================================================
 // Confinement (§6.2)
 // ===========================================================================
-
-/// SPEC §6.2: "THE ANALYSED PARAMETERS ARE THE BODY'S LEADING `lam` SPINE, NOT
-/// THE DECLARED PARAMETER LIST, and the two differ whenever a body is itself a
-/// closure." A verdict is a fact about the HASH, and declared arity lives in the
-/// per-NAME alias record, so the spine — which is in the hashed bytes — is what
-/// `nparams` counts. Each `lam` carries its binder's declared type, so the spine
-/// yields the analysed parameters' declared types as well as their count.
-fn lam_spine(body: &Term) -> (Vec<&Ty>, &Term) {
-    let mut tys = Vec::new();
-    let mut t = body;
-    while let Term::Lam { ty, a } = t {
-        tys.push(ty);
-        t = a;
-    }
-    (tys, t)
-}
-
-/// A callee's ANALYSED arity (SPEC §6.2): the length of its own `lam` spine,
-/// which is also the length of the confinement vector recorded for it. Used by
-/// the COMPLETENESS gate — an application supplying fewer arguments than this
-/// does not invoke the callee at all, it builds a closure retaining them.
-fn analysed_arity(store: &Store, hash: &str) -> usize {
-    match store.def_by_hash.get(hash) {
-        Some(Def::Func { body, .. }) => lam_spine(body).0.len(),
-        _ => 0,
-    }
-}
 
 fn contains_fun(ty: &Ty) -> bool {
     match ty {
@@ -438,7 +408,10 @@ impl<'a> ConfWalk<'a> {
                 // call does not invoke the callee at all. It builds a CLOSURE
                 // retaining every argument already supplied." This gates BOTH
                 // the referenced-callee rule and the blessed-closure rule.
-                let complete = args.len() >= analysed_arity(self.store, hash);
+                // The callee's ANALYSED arity (SPEC §6.2) — `Store::analysed_arity`
+                // is the one reader of it, so this gate and the callee's own
+                // confinement vector cannot disagree about the callee's width.
+                let complete = args.len() >= self.store.analysed_arity(hash).unwrap_or(0);
                 for (p, arg) in args.iter().enumerate() {
                     let pos_confined = cc.get(p).map(|s| s == "confined").unwrap_or(false);
                     if matches!(arg, Term::Var(k) if *k == target) {
@@ -1056,5 +1029,166 @@ mod spec_6_2 {
         // read.
         assert_eq!(verdicts("k2"), vec!["confined", ""]);
         assert_eq!(verdicts("keeper"), vec!["escapes"]);
+    }
+}
+
+// ===========================================================================
+// SPEC §6 regression witnesses — the ANALYSED PARAMETERS
+// ===========================================================================
+//
+// WHY THESE ARE PURPOSE-BUILT AND NOT CORPUS CASES. The committed corpus
+// (`examples/*.oath` + `apps/*/*.oath`) was MEASURED: over all 260 function
+// definitions the declared parameter list and the body's leading `lam` spine
+// have the SAME length — not one definition's body is a closure. So
+// `fixtures/analyses/*.json`, the verify transcripts and the proof ledger are
+// all green against a kernel taking its arity from EITHER source, and nothing in
+// the corpus can be made to say otherwise. These probes supply the only shape
+// that distinguishes them: a body whose spine is LONGER than the declared list.
+//
+// AND THE SHAPE HAD TO BE SHARPENED ONCE, which is worth recording because the
+// first version passed against the defect. Under-stripping the spine by one
+// leaves the walker to treat the missing binder as an ordinary inner `lam`,
+// which pushes an environment slot of its own — so a parameter's de Bruijn index
+// still RESOLVES, and a recursion descending at surface position 0 is still
+// found. What the declared basis actually loses is the relation WIDTH and the
+// POSITION SET the lexicographic search ranges over (`0..n`). The witness must
+// therefore descend at a position the declared list does not reach.
+#[cfg(test)]
+mod spec_6_analysed_params {
+    use super::*;
+    use crate::elaborate::elaborate_corpus;
+
+    const DATA: &str = "(data Ints [] (NilI) (ConsI Int Ints))";
+
+    /// §6's OWN example, made concrete: "One object can therefore be bound under
+    /// names declaring DIFFERENT arities — `[(c R)] (-> Int Int)` returning
+    /// `(fn [(y Int)] ...)` and `[(c R) (y Int)] Int` are one object with one
+    /// hash". Each pair below is ONE object: both spellings elaborate to the same
+    /// `Lam` spine over the same type, so they content-address identically.
+    ///
+    /// `sum-*` descends on the parameter at surface position 1 and holds position
+    /// 0 fixed — so the descent lies OUTSIDE the one-element position set a
+    /// declared arity of 1 would search.
+    const SUM_CURRIED: &str = r#"
+(defn sum-rec [] [(acc Int)] (-> Ints Int)
+  (fn [(xs Ints)]
+    (match xs
+      ((NilI) acc)
+      ((ConsI h t) (sum-rec acc t)))))"#;
+    const SUM_FLAT: &str = r#"
+(defn sum-rec [] [(acc Int) (xs Ints)] Int
+  (match xs
+    ((NilI) acc)
+    ((ConsI h t) (sum-rec acc t))))"#;
+
+    /// The capability sits under the spine's SECOND `lam`, at surface position 0.
+    const CAP_CURRIED: &str = r#"
+(defn cap-use [] [(caps {emit (-> Int Int) secret Int})] (-> Int Int)
+  (fn [(x Int)] ((. caps emit) x)))"#;
+    const CAP_FLAT: &str = r#"
+(defn cap-use [] [(caps {emit (-> Int Int) secret Int}) (x Int)] Int
+  ((. caps emit) x))"#;
+
+    /// ONE ALIAS PER STORE, deliberately. Both spellings in one corpus would
+    /// leave the answer to whichever alias a by-HASH index registered last, so a
+    /// kernel keyed on the declared list could land on the right answer by
+    /// publication accident. Two stores ask the question §6 asks: the same BYTES,
+    /// reached through either name, must get the same verdict.
+    fn store_of(alias: &str) -> Store {
+        let src = format!("{}\n{}\n", DATA, alias);
+        elaborate_corpus(&[("p6.oath".to_string(), src)]).expect("probe corpus must elaborate")
+    }
+
+    fn hash_of(store: &Store, name: &str) -> String {
+        store.func_by_name.get(name).expect("probe definition must exist").hash.clone()
+    }
+
+    fn term_of(store: &Store, hash: &str) -> Term5 {
+        let mut visiting = HashSet::new();
+        termination(store, hash, &mut visiting)
+    }
+
+    /// The PREMISE the rest of this module rests on: the curried and flat
+    /// spellings really are one object, and §6 fixes ONE analysed arity for it.
+    /// Without this the agreement tests below would be vacuous rather than true.
+    ///
+    /// FAILS IF: the probe sources drift so the two spellings stop
+    /// canonicalizing to the same bytes.
+    #[test]
+    fn the_two_declared_arities_are_one_object() {
+        for (curried, flat, name) in [
+            (SUM_CURRIED, SUM_FLAT, "sum-rec"),
+            (CAP_CURRIED, CAP_FLAT, "cap-use"),
+        ] {
+            let (a, b) = (store_of(curried), store_of(flat));
+            let h = hash_of(&a, name);
+            assert_eq!(h, hash_of(&b, name), "{}: one object, one hash", name);
+            assert_eq!(a.analysed_arity(&h), Some(2), "{}: §6 analysed arity", name);
+            assert_eq!(b.analysed_arity(&h), Some(2), "{}: §6 analysed arity", name);
+        }
+    }
+
+    /// §6.1: "Let `n` be the ANALYSED ARITY (§6) — the length of that spine, and
+    /// never the declared parameter list." `n` is the WIDTH of every relation and
+    /// the POSITION SET the lexicographic search ranges over, so a short `n`
+    /// cannot see a descent at a position the declared list does not reach.
+    ///
+    /// FAILS IF: `termination` takes `n` from the declared parameter list. The
+    /// curried spelling then searches position 0 alone, finds the accumulator
+    /// `eq` and nothing `lt`, and the verdict is not `structural` — while the
+    /// flat spelling of THE SAME BYTES still reads `structural`.
+    #[test]
+    fn termination_searches_every_analysed_position() {
+        let (a, b) = (store_of(SUM_CURRIED), store_of(SUM_FLAT));
+        let h = hash_of(&a, "sum-rec");
+        assert_eq!(
+            term_of(&a, &h),
+            Term5::Structural,
+            "the descent is at surface position 1 of the SPINE"
+        );
+        // The control: the flat spelling, where the two bases coincide, already
+        // read `structural`. A repair that broke it would break this.
+        assert_eq!(term_of(&b, &h), Term5::Structural);
+    }
+
+    /// §6.2: "The parameters this vector covers are the ANALYSED PARAMETERS
+    /// (§6) … so a vector's LENGTH is as much a function of the hash as its
+    /// contents are."
+    ///
+    /// CONTROL, not a repair witness: `confinement_of` already read the spine.
+    /// It is here so a future change to the shared spine helper cannot silently
+    /// move the confinement basis while only the termination tests watch it.
+    #[test]
+    fn the_confinement_vector_is_the_spines_length() {
+        let (a, b) = (store_of(CAP_CURRIED), store_of(CAP_FLAT));
+        let h = hash_of(&a, "cap-use");
+        assert_eq!(confinement_of(&a, &h), vec!["confined", ""]);
+        assert_eq!(confinement_of(&b, &h), vec!["confined", ""]);
+    }
+
+    /// The claim §6 actually makes, stated WITHOUT reference to which answer is
+    /// right: a verdict is a fact about the HASH, so reaching one object through
+    /// either alias must give one answer. Decidable from the artefact — it needs
+    /// no view about the correct arity, only that the two readings agree — which
+    /// is why it is separate from the tests above.
+    ///
+    /// FAILS IF: any §6 verdict reads the per-NAME declared list, whatever it
+    /// then concludes from it.
+    #[test]
+    fn a_verdict_is_a_function_of_the_hash_not_of_the_alias() {
+        for (curried, flat, name) in [
+            (SUM_CURRIED, SUM_FLAT, "sum-rec"),
+            (CAP_CURRIED, CAP_FLAT, "cap-use"),
+        ] {
+            let (a, b) = (store_of(curried), store_of(flat));
+            let h = hash_of(&a, name);
+            assert_eq!(term_of(&a, &h), term_of(&b, &h), "{}: termination", name);
+            assert_eq!(
+                confinement_of(&a, &h),
+                confinement_of(&b, &h),
+                "{}: confinement",
+                name
+            );
+        }
     }
 }
