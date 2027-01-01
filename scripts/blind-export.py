@@ -309,6 +309,17 @@ FORBIDDEN_CONTENT = [
     # some file is carrying the reference implementation of the rule under test.
     "func confinementOf",
     "type escapeWalker",
+    # The arity basis's own identifiers (§6.1/§7.2 rounds). `analysedParams` is
+    # the reference function that answers the exact question such a round asks,
+    # and `lambdaBinders` is its sibling on the projection path. Both were ABSENT
+    # from this list while a §6.1 round was being prepared, and the gap was found
+    # by running the controls rather than by reading them: a planted
+    # `func analysedParams(...)` passed preflight silently. A content recogniser
+    # short by one identifier does not error, it matches less — so every round
+    # that names a new reference function must add it here, or its guard is
+    # green over exactly the leak it was built to catch.
+    "func analysedParams",
+    "func lambdaBinders",
     "licenseModel = map[string]grants",
     "Co-Authored-By",
 ]
