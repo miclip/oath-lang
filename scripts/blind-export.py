@@ -117,6 +117,13 @@ FORBIDDEN_BY_SECTION = {
     # now carries this comment, which names what the subject is being asked to
     # derive.
     "6.2r": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
+    # §6.1/§7.2 ARITY-BASIS REPAIR. Same shape as 6.2r and a separate key for the
+    # same reason: the label is how a later reader knows which round produced a
+    # given commit, and reusing 6.2r's would have recorded this as a confinement
+    # round. The forbidden set is identical because the hazard is identical —
+    # oath/ takes the spine in all ten sites that need an arity, so shipping it
+    # would hand over the answer outright.
+    "6.1r": ("oath/", "codebase/", "docs/experiments/", "website/", "scripts/"),
 }
 
 SURFACES = {
@@ -235,6 +242,16 @@ SURFACES = {
     # verdicts and is the answer key; it is forbidden above rather than merely
     # left out, so the preflight VERIFIES its absence from the produced tree.
     "6.2": ([], []),
+    # §6.1/§7.2 repair: ships the kernel under repair plus the verdicts it is
+    # measured against. MEASURED before dispatch, so the surface is a claim and
+    # not a hope: of 366 stored function objects carrying both a confinement
+    # vector and a declared parameter list, ZERO have a declared list whose
+    # length differs from the analysed spine (248 live-name-reachable, also
+    # zero). So nothing in fixtures/, examples/ or apps/ exercises either
+    # reading, and the witnesses cannot disclose the arity basis. They remain
+    # a genuine answer key for everything ELSE the kernel computes, which is
+    # exactly what a repair round wants them to be.
+    "6.1r": ([], ["oathrs/", "fixtures/", "examples/", "apps/"]),
 }
 
 # NORMATIVE DATA: incorporated by reference, schema and interpretation defined in

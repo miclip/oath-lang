@@ -764,6 +764,33 @@ of the same property cannot both stand.
 
 ## 6. Auxiliary analyses (metadata verdicts, never rejections)
 
+**ANALYSED PARAMETERS — the one basis every verdict in this section, and every
+proof outcome under §7.2, is computed over.**
+
+THE ANALYSED PARAMETERS OF A DEFINITION ARE ITS BODY'S LEADING `lam` SPINE, NOT
+THE DECLARED PARAMETER LIST, and the two differ whenever a body is itself a
+closure. This is forced rather than chosen: a verdict is a fact about the HASH
+(§8.1), the hashed definition is a type and a body with no parameter count in
+it, and declared arity lives in the per-NAME alias record. One object can
+therefore be bound under names declaring DIFFERENT arities —
+`[(c R)] (-> Int Int)` returning `(fn [(y Int)] ...)` and `[(c R) (y Int)] Int`
+are one object with one hash — so an answer keyed on the declared list would not
+be a function of the hash: two aliases would demand different answers for the
+same bytes, and which answer a kernel gave would be determined by nothing but
+the order the two aliases were published in. This binds §7.2's proof search
+exactly as it binds the verdicts below, and conformance compares both ends of
+it: §10.4 compares termination and confinement verdicts, §10.5 compares proof
+outcomes. A kernel taking arity from the declared list can fail either, because
+the quantity it miscomputes is a relation environment in §6.1 and an SMT
+SIGNATURE in §7.2.
+
+`nparams` is the length of that spine, and the ANALYSED ARITY of a definition is
+`nparams`. A `surface position i` is a position in that spine, and the variable
+bound at surface position `i` has de Bruijn index `nparams-1-i` in the body
+obtained by stripping the spine. Where a rule below or in §7.2 needs "the
+parameters", "the parameter count" or "the arity" of a definition, it means
+these and never the declared list.
+
 - **Termination**: `structural` if some fixed argument position receives a
   strict subterm (obtained via match binders, transitively) at every
   self-call and every body-referenced function is itself total;
@@ -795,7 +822,8 @@ of the same property cannot both stand.
 ### 6.1 Termination algorithm
 
 The termination checker analyzes only the function body after stripping the
-top-level lambda spine. Let there be `n` parameters. The initial relation
+leading `lam` spine. Let `n` be the ANALYSED ARITY (§6) — the length of that
+spine, and never the declared parameter list. The initial relation
 environment maps each parameter binder to `eq(i)` for its parameter position;
 new binders with unknown size relation receive `nil`.
 
@@ -926,20 +954,13 @@ STRING `""`; one entry is always present per analysed parameter. §10 compares
 these vectors across kernels, so the spelling is normative rather than a
 presentation choice.
 
-THE ANALYSED PARAMETERS ARE THE BODY'S LEADING `lam` SPINE, NOT THE DECLARED
-PARAMETER LIST, and the two differ whenever a body is itself a closure. This is
-forced rather than chosen: a verdict is a fact about the HASH (§8.1), the hashed
-definition is a type and a body with no parameter count in it, and declared
-arity lives in the per-NAME alias record. One object can therefore be bound
-under names declaring DIFFERENT arities — `[(c R)] (-> Int Int)` returning
-`(fn [(y Int)] ...)` and `[(c R) (y Int)] Int` are one object with one hash —
-so a verdict keyed on the declared list would not be a function of the hash, and
-two aliases would demand different vectors for the same bytes. `nparams` below
-is the spine length, and `surface position i` is a position in that spine.
+The parameters this vector covers are the ANALYSED PARAMETERS (§6): the body's
+leading `lam` spine, never the declared parameter list. `nparams` is that
+spine's length and `surface position i` is a position in it, so a vector's
+LENGTH is as much a function of the hash as its contents are.
 
-For a parameter at surface position `i`, the variable has de Bruijn index
-`nparams-1-i` in the stripped body. The checker walks the body with that target
-index and an `inLam` flag initially false:
+The checker walks the body stripped of that spine, targeting the de Bruijn index
+§6 gives for surface position `i`, with an `inLam` flag initially false:
 
 - A bare occurrence of the target variable is an escape.
 - Direct application `(f ...)` of the target variable is allowed only when not
@@ -1576,7 +1597,9 @@ reproducibility (given the same solver):
     datatype value, and IH binder `j` is substituted by `(selector_j A_s)` where
     `A_s` is that single argument.
   - POSITIONAL case: otherwise, if the property has at least `dParams` binders
-    (`dParams` = the function's arity), the leading binders ARE the parameters;
+    (`dParams` = the function's ANALYSED ARITY, §6 — the leading `lam` spine's
+    length, never the declared parameter list), the leading binders ARE the
+    parameters;
     IH binder `j` (`j < dParams`) is substituted by the argument `A_s[j]` passed
     at position `j`, and binders at index `≥ dParams` are left generalized.
   If neither applies, skip. Walk the function body — exactly as §6.1.1 collects
