@@ -2998,7 +2998,71 @@ byte-identical. Mutating the single arity authority to under-count by one fails
 both new test modules, §6.2's completeness test and eight other prove tests,
 and drops the held-back set from 14/14 to 4/14; restoring returns every one.
 
-**Still open, same family, filed rather than fixed:** §7.1 derives an SMT
-function symbol from the per-NAME metadata name, and the by-hash index keeps
-whichever alias registered last — so for one object under two names the script
-BYTES still depend on publication order even though no verdict does. #219.
+**That entry's "still open" successor is now closed — see below.**
+
+## §7.1 named no one of an object's names, and the two kernels picked differently
+
+`#219`. The family above, one layer out: #218 was a VERDICT keyed on a per-alias
+field; this was the SCRIPT BYTES. §7.1 derived data sort names, constructor
+names and declared function symbols from "the sanitized metadata definition
+name", and a name is per-OBJECT metadata that one object may carry several of —
+so the phrase denoted no single string and each kernel resolved it its own way.
+
+WITNESSED on the committed corpus, not argued: reordering two source files moved
+33 of the 618 direct-attempt script hashes across 7 names, with no definition,
+hash or verdict changing. `#219` as filed claimed the corpus contained no
+two-alias object and that a constructed probe could not reach the `scripts`
+subcommand without a ledger entry. Both were wrong. Measuring corrected them.
+
+**The two kernels disagreed with each other AND one disagreed with the spec.**
+`oath` took function symbols from `NameOf` (the lexicographically least live
+name) and data sorts from the top-level metadata (last put wins) — two bases in
+one script, and neither is what §7.1 said. `oathrs` took both from the alias its
+by-hash index happened to hold. For one recursive object bound under two names
+they emit different bytes in the ALPHABETICAL feed order, which is the order
+`ls examples/*.oath` gives conformance:
+
+| feed order | `oath` before | `oathrs` before | both, after |
+|---|---|---|---|
+| alphabetical | `44755a68` | `33b8cbbd` | `44755a68` |
+| reversed | `44755a68` | `44755a68` | `44755a68` |
+
+**§10's byte oracle was green over this by accident.** The corpus has exactly two
+objects bound under two names. `Interval`/`Run` is a data object and reaches 33
+scripts. `rot`/`rot-f` is a function object and reaches NONE, because `rot` is
+non-recursive and §7.2 inlines it, so no `fn_` symbol is ever emitted for it. No
+committed definition is a recursive object under two names, so the half of §7.1
+where the kernels actually disagreed had no witness at all.
+
+**The repair names the quantity and gives it one owner.** SPEC §7.1 now defines
+THE NAMING ALIAS — the lexicographically least name currently bound to the hash,
+compared bytewise before sanitization, falling back to the object's own stored
+name when no name is bound. `Store.NamingAlias` (Go) and
+`Store::naming_alias_data` / `naming_alias_func` (Rust) return the name AND that
+alias's record TOGETHER: resolving a sort name from one alias and its
+constructor names from another emits a declaration no alias describes, which is
+the mixed basis in new clothes. Note the §6.1 repair's move — delete the field —
+is NOT available here, because §7.1's fallback clause requires the by-hash record
+to stay reachable.
+
+**What it deliberately does NOT buy, stated in §7.1 rather than left to a
+reader.** Script bytes are a function of the live NAME SET, not of the hash.
+Binding an earlier-sorting alias still moves them while every verdict is
+unchanged, so a script hash is never evidence of identity.
+
+Verified: `oathrs` reproduces all 618 script hashes byte-identically in BOTH
+corpus orders; 184 Rust tests pass; conformance checks 1-4 and 9 pass with 249
+transcripts byte-identical; three Go regression tests each assert two
+publication orders agree and all three fail under a last-wins mutation, the
+function one reporting `got fn_cd_b and fn_cd_a`. Outcome invariance was
+MEASURED rather than inferred from alpha-equivalence, because solver heuristics
+are not formally renaming-invariant: regenerating the whole fixture tree changed
+zero of 249 verdict entries, and both variants of two proven affected properties
+return `unsat`.
+
+**Still open, noted by the round and not fixed:** §3.2's printed constructor
+name (`value.rs`) reads the by-hash record, so it remains publication-order
+dependent — §3.2 defines no naming alias and no committed transcript
+distinguishes the readings. And §7.5's campaign identity enumerates the
+determinism context of a proof outcome without the live name set, which §7.1 has
+just added to what script bytes depend on.

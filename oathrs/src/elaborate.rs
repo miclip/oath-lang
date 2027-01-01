@@ -90,6 +90,42 @@ impl Store {
         }
     }
 
+    /// SPEC §7.1, THE NAMING ALIAS: the record of the LEXICOGRAPHICALLY LEAST
+    /// NAME CURRENTLY BOUND to `hash`, compared bytewise over the name AS
+    /// PUBLISHED (before sanitization); and, when no name is currently bound to
+    /// that hash, the object's own stored metadata record — which is what makes
+    /// the rule total over a superseded dependency reachable only by hash.
+    ///
+    /// THE ONE READER OF A NAME for every §7.1 SMT symbol. A name is per-OBJECT
+    /// metadata and an object may be bound under SEVERAL names (§8.1), so the
+    /// by-HASH index holds whichever alias registered LAST — script bytes keyed
+    /// on it would be determined by nothing but publication order, and §7.2
+    /// fixtures those bytes. Returning the whole RECORD rather than just the
+    /// name is the other half of the rule: "ALL name-derived components of one
+    /// object's declaration come from that ONE record", so a caller cannot take
+    /// a sort name from one alias and its constructor names from another.
+    ///
+    /// DERIVED, NEVER CACHED. The least bound name moves when an alias is bound
+    /// or repointed, including into and out of the no-name-bound case, and a
+    /// stored hash->name map would go on answering with a name the store no
+    /// longer binds. `BTreeMap<String, _>` iterates in ascending key order and
+    /// Rust's `String` ordering IS the bytewise ordering of the UTF-8 bytes, so
+    /// the first matching entry is the least name as published.
+    pub fn naming_alias_data(&self, hash: &str) -> Option<&DataInfo> {
+        self.data_by_name
+            .values()
+            .find(|di| di.hash == hash)
+            .or_else(|| self.data_by_hash.get(hash))
+    }
+
+    /// The function half of `naming_alias_data`; see its contract.
+    pub fn naming_alias_func(&self, hash: &str) -> Option<&FuncInfo> {
+        self.func_by_name
+            .values()
+            .find(|fi| fi.hash == hash)
+            .or_else(|| self.func_by_hash.get(hash))
+    }
+
     fn lookup_var(ctx: &[String], name: &str) -> Option<u32> {
         for (p, n) in ctx.iter().enumerate().rev() {
             if n == name {

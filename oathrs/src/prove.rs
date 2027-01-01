@@ -444,7 +444,7 @@ fn detect_compositions(
         }
         Term::Match { a, arms, hash } => {
             rec(a, depth, out);
-            let di = store.data_by_hash.get(hash);
+            let di = store.naming_alias_data(hash);
             for (i, arm) in arms.iter().enumerate() {
                 let nf = di.map(|d| d.ctors.get(i).map(|c| c.1.len()).unwrap_or(0)).unwrap_or(0);
                 rec(arm, depth + nf, out);
@@ -525,9 +525,13 @@ fn sort_of(store: &Store, ty: &Ty, sc: &mut Sorts) -> String {
         Ty::Float => "Float64".to_string(),
         Ty::Fun(a, b) => format!("(Array {} {})", sort_of(store, a, sc), sort_of(store, b, sc)),
         Ty::Data { hash, args } => {
-            // SPEC §7.1: a data sort name is the sanitized metadata definition
-            // name followed by its sanitized type-argument sorts.
-            let di = store.data_by_hash.get(hash).expect("data present");
+            // SPEC §7.1: a data sort name is the sanitized definition name of the
+            // NAMING ALIAS — the least name currently bound to this hash — plus
+            // its sanitized type-argument sorts. The constructor names below come
+            // from that SAME record, as §7.1 requires: a sort name from one alias
+            // and constructor names from another would declare a datatype no
+            // alias describes.
+            let di = store.naming_alias_data(hash).expect("data present");
             let mut name = sanitize(&di.name);
             for a in args {
                 name.push('_');
@@ -536,7 +540,7 @@ fn sort_of(store: &Store, ty: &Ty, sc: &mut Sorts) -> String {
             if !sc.seen.contains(&name) {
                 sc.seen.insert(name.clone());
                 sc.order.push(name.clone());
-                let di = store.data_by_hash.get(hash).expect("data present");
+                let di = store.naming_alias_data(hash).expect("data present");
                 let mut body = String::new();
                 for (ci, (cname, fields)) in di.ctors.iter().enumerate() {
                     let csmt = format!("{}_{}", sanitize(cname), name);
@@ -589,6 +593,18 @@ fn sort_of(store: &Store, ty: &Ty, sc: &mut Sorts) -> String {
     }
 }
 
+/// SPEC §7.1: `cname` MUST come from a `Store::naming_alias_data` record, and
+/// `sortname` from `sort_of` on the same hash — never from the by-HASH index,
+/// which holds whichever alias registered last.
+///
+/// NO SYMBOL-PRODUCING SITE IN THIS MODULE READS A `DataInfo` OR `FuncInfo` OUT
+/// OF A BY-HASH INDEX. The three that remain (`name_of`, at the shard-merge and
+/// progress sites) produce a DIAGNOSTIC name for a human, not a script symbol,
+/// and §7.1 does not reach them. What enforces the rule for symbols is not this
+/// list — a list cannot see the site added next — but
+/// `spec_7_1_naming_alias::script_bytes_do_not_depend_on_publication_order`,
+/// which compares whole script BYTES with the aliases published in either
+/// order, and so quantifies over every name-derived component there is.
 fn ctor_smt(cname: &str, sortname: &str) -> String {
     format!("{}_{}", sanitize(cname), sortname)
 }
@@ -673,9 +689,10 @@ impl<'a> Cx<'a> {
     }
 
     fn instance_id(hash: &str, cargs: &[Ty], sc: &mut Sorts, store: &Store) -> String {
-        // SPEC §7.1: a function symbol is its sanitized metadata name followed by
-        // its sanitized type-argument sorts (the instance's monomorphisation).
-        let fname = store.func_by_hash.get(hash).map(|fi| fi.name.as_str()).unwrap_or("");
+        // SPEC §7.1: a function symbol is the sanitized definition name of the
+        // NAMING ALIAS — the least name currently bound to this hash — followed
+        // by its sanitized type-argument sorts (the instance's monomorphisation).
+        let fname = store.naming_alias_func(hash).map(|fi| fi.name.as_str()).unwrap_or("");
         let mut s = format!("fn_{}", sanitize(fname));
         for a in cargs {
             s.push('_');
@@ -895,7 +912,7 @@ impl<'a> Cx<'a> {
                 let cargs: Vec<Ty> = tyargs.iter().map(|t| apply_tyenv(t, tyenv)).collect();
                 let dty = Ty::Data { hash: hash.clone(), args: cargs.clone() };
                 let sortname = sort_of(self.store, &dty, &mut self.sc);
-                let di = self.store.data_by_hash.get(hash).unwrap();
+                let di = self.store.naming_alias_data(hash).unwrap();
                 let cname = ctor_smt(&di.ctors[*idx as usize].0, &sortname);
                 if args.is_empty() {
                     Ok((cname, dty))
@@ -960,7 +977,7 @@ impl<'a> Cx<'a> {
                     _ => return Err(()),
                 };
                 let sortname = sort_of(self.store, &sty, &mut self.sc);
-                let di = self.store.data_by_hash.get(hash).unwrap().clone();
+                let di = self.store.naming_alias_data(hash).unwrap().clone();
                 let mut arm_exprs = Vec::new();
                 let mut result_ty = None;
                 for (i, arm) in arms.iter().enumerate() {
@@ -1997,7 +2014,7 @@ impl<'a> Prover<'a> {
             Ty::Data { hash, args } => (hash.clone(), args.clone()),
             _ => return Ok(false),
         };
-        let di = match self.store.data_by_hash.get(&dhash) {
+        let di = match self.store.naming_alias_data(&dhash) {
             Some(d) => d.clone(),
             None => return Ok(false),
         };
@@ -2254,11 +2271,11 @@ impl<'a> Prover<'a> {
             Ty::Data { hash, args } => (hash.clone(), args.clone()),
             _ => return Ok(false),
         };
-        let di = match self.store.data_by_hash.get(&dhash_i) {
+        let di = match self.store.naming_alias_data(&dhash_i) {
             Some(d) => d.clone(),
             None => return Ok(false),
         };
-        let dj = match self.store.data_by_hash.get(&dhash_j) {
+        let dj = match self.store.naming_alias_data(&dhash_j) {
             Some(d) => d.clone(),
             None => return Ok(false),
         };
@@ -2500,7 +2517,7 @@ impl<'a> Prover<'a> {
             // CONSTRUCTOR case (#57).
             if n == 1 {
                 if let Ty::Data { hash: dh, args } = &ptys[0] {
-                    if let Some(di) = self.store.data_by_hash.get(dh) {
+                    if let Some(di) = self.store.naming_alias_data(dh) {
                         if di.ctors.len() == 1 {
                             let ftys: Vec<Ty> =
                                 di.ctors[0].1.iter().map(|f| inst_field(f, args, dh)).collect();
@@ -4836,7 +4853,7 @@ impl<'a, 'c> MeasureWalk<'a, 'c> {
                 // SELECTORS applied to it (NOT fresh constants), so a measure over
                 // a datatype field stays connected to the counter the body reads.
                 let scrut = self.tr_term(a, env).ok();
-                let di = self.cx.store.data_by_hash.get(hash).cloned();
+                let di = self.cx.store.naming_alias_data(hash).cloned();
                 let single_ctor = di.as_ref().map(|d| d.ctors.len() == 1).unwrap_or(false);
                 for (i, arm) in arms.iter().enumerate() {
                     let arity =
@@ -5043,7 +5060,7 @@ fn measure_terminates_inner(store: &Store, hash: &str) -> bool {
     }
     for i in 0..n {
         if let Ty::Data { hash: dh, args } = &ptys[i] {
-            if let Some(di) = store.data_by_hash.get(dh) {
+            if let Some(di) = store.naming_alias_data(dh) {
                 if di.ctors.len() == 1 {
                     let sortname = {
                         let mut sc = Sorts::default();
@@ -7239,5 +7256,250 @@ mod spec_7_2_analysed_params {
         let (hf, sf) = script_of(FLAT);
         assert_eq!(hc, hf, "the premise: one object, one hash");
         assert_eq!(sc, sf, "one hash, one script");
+    }
+}
+
+// ===========================================================================
+// SPEC §7.1 — THE NAMING ALIAS as the source of every SMT symbol
+// ===========================================================================
+//
+// §7.1: "THE NAMING ALIAS OF A STORED OBJECT IS THE LEXICOGRAPHICALLY LEAST NAME
+// CURRENTLY BOUND TO ITS HASH, compared bytewise over the name as published,
+// BEFORE sanitization", and "ALL name-derived components of one object's
+// declaration come from that ONE record".
+//
+// These are PURE — `direct_script` builds the script BYTES without running z3 —
+// so they need no solver on PATH. They are purpose-built because the committed
+// corpus exercises the rule in exactly one place (the `Interval`/`Run` aliased
+// datatype), and no committed definition is a RECURSIVE object bound under two
+// names at all, so the `fn_` half of the rule has no corpus witness.
+#[cfg(test)]
+mod spec_7_1_naming_alias {
+    use super::*;
+    use crate::elaborate::elaborate_corpus;
+
+    // Two names for ONE datatype object: identical structure, different
+    // constructor metadata, therefore one hash. `Ann` is the least name bytewise
+    // ('A' = 0x41 < 'Z' = 0x5a), so the naming alias is `Ann` under BOTH
+    // publication orders.
+    const DATA_ANN_FIRST: &str = r#"
+(data Ann [] (MkAnn Int))
+(data Zoe [] (MkZoe Int))
+(defn peek [] [(v Ann)] Int
+  (match v ((MkAnn n) n))
+  (prop peek-is-the-field [(n Int)] (== (peek (MkAnn n)) n)))"#;
+    const DATA_ZOE_FIRST: &str = r#"
+(data Zoe [] (MkZoe Int))
+(data Ann [] (MkAnn Int))
+(defn peek [] [(v Ann)] Int
+  (match v ((MkAnn n) n))
+  (prop peek-is-the-field [(n Int)] (== (peek (MkAnn n)) n)))"#;
+
+    // Two names for one RECURSIVE function object. The self-call is a
+    // `SelfRef` in the canonical encoding, so the two spellings hash alike; the
+    // callee is therefore `declare-fun`'d under ONE `fn_` symbol, and `alfa` is
+    // the least name.
+    const FUNC_ALFA_FIRST: &str = r#"
+(defn alfa [] [(n Int)] Int
+  (if (<= n 0) 0 (alfa (- n 1)))
+  (prop zero-is-zero [] (== (alfa 0) 0)))
+(defn zeta [] [(n Int)] Int
+  (if (<= n 0) 0 (zeta (- n 1)))
+  (prop zero-is-zero [] (== (zeta 0) 0)))"#;
+    const FUNC_ZETA_FIRST: &str = r#"
+(defn zeta [] [(n Int)] Int
+  (if (<= n 0) 0 (zeta (- n 1)))
+  (prop zero-is-zero [] (== (zeta 0) 0)))
+(defn alfa [] [(n Int)] Int
+  (if (<= n 0) 0 (alfa (- n 1)))
+  (prop zero-is-zero [] (== (alfa 0) 0)))"#;
+
+    /// Build the probe corpus and return `(hash, script)` for property 0 of the
+    /// definition bound to `goal`.
+    fn script_of(src: &str, goal: &str) -> (String, String) {
+        let store = elaborate_corpus(&[("p71.oath".to_string(), src.to_string())])
+            .expect("probe corpus must elaborate");
+        let hash = store.func_by_name.get(goal).expect("defined").hash.clone();
+        let prop = match store.def_by_hash.get(&hash) {
+            Some(Def::Func { props, .. }) => props[0].clone(),
+            _ => panic!("not a func"),
+        };
+        let script = Prover::new(&store)
+            .direct_script(&hash, &prop, &[])
+            .expect("the goal is in the directly-provable fragment")
+            .0;
+        (hash, script)
+    }
+
+    /// The premise both probes rest on: two names, ONE object. Stated as its own
+    /// assertion so a probe that stopped aliasing (a hashing change, say) reports
+    /// THAT rather than silently testing nothing.
+    #[test]
+    fn the_probes_really_do_alias_one_object() {
+        for src in [DATA_ANN_FIRST, DATA_ZOE_FIRST] {
+            let store = elaborate_corpus(&[("p71.oath".to_string(), src.to_string())]).unwrap();
+            assert_eq!(
+                store.data_by_name.get("Ann").unwrap().hash,
+                store.data_by_name.get("Zoe").unwrap().hash,
+                "Ann and Zoe must be one object"
+            );
+        }
+        for src in [FUNC_ALFA_FIRST, FUNC_ZETA_FIRST] {
+            let store = elaborate_corpus(&[("p71.oath".to_string(), src.to_string())]).unwrap();
+            assert_eq!(
+                store.func_by_name.get("alfa").unwrap().hash,
+                store.func_by_name.get("zeta").unwrap().hash,
+                "alfa and zeta must be one object"
+            );
+        }
+    }
+
+    /// §7.1: the data sort name, the constructor names and the selector names are
+    /// the LEAST bound name's record — and the SAME record, which is what the
+    /// whole `declare-datatypes` line pins.
+    ///
+    /// FAILS IF any of the three is read off the by-HASH index: that index holds
+    /// whichever alias registered LAST, so with `Zoe` published second the line
+    /// becomes `(declare-datatypes ((Zoe 0)) (((MkZoe_Zoe (MkZoe_Zoe_0 Int)))))`.
+    /// Mixing the two sources is caught too — a sort name from the alias with
+    /// constructors from the index gives `MkZoe_Ann`, which no alias describes.
+    #[test]
+    fn data_sort_constructor_and_selector_names_are_the_least_bound_name() {
+        for (label, src) in [("Ann first", DATA_ANN_FIRST), ("Zoe first", DATA_ZOE_FIRST)] {
+            let (_, script) = script_of(src, "peek");
+            assert!(
+                script.contains(
+                    "(declare-datatypes ((Ann 0)) (((MkAnn_Ann (MkAnn_Ann_0 Int)))))"
+                ),
+                "{}: every name-derived component comes from the `Ann` record:\n{}",
+                label,
+                script
+            );
+            assert!(!script.contains("Zoe"), "{}: no component names `Zoe`:\n{}", label, script);
+        }
+    }
+
+    /// §7.1: a declared function symbol is `fn_` plus the NAMING ALIAS's sanitized
+    /// definition name.
+    ///
+    /// FAILS IF `instance_id` reads the by-HASH index: with `zeta` published
+    /// second the recursive callee is declared as `fn_zeta`, and the goal for
+    /// `alfa`'s own property then names a symbol derived from a name the goal was
+    /// not reached through.
+    #[test]
+    fn a_declared_function_symbol_is_the_least_bound_name() {
+        for (label, src) in [("alfa first", FUNC_ALFA_FIRST), ("zeta first", FUNC_ZETA_FIRST)] {
+            for goal in ["alfa", "zeta"] {
+                let (_, script) = script_of(src, goal);
+                assert!(
+                    script.contains("(declare-fun fn_alfa (Int) Int)"),
+                    "{} / goal {}: the callee is declared under the least name:\n{}",
+                    label,
+                    goal,
+                    script
+                );
+                assert!(
+                    !script.contains("fn_zeta"),
+                    "{} / goal {}: no symbol is derived from `zeta`:\n{}",
+                    label,
+                    goal,
+                    script
+                );
+            }
+        }
+    }
+
+    /// The claim in its DECIDABLE form, and the one witness that does not
+    /// enumerate symbol kinds: §7.1 makes script bytes "a function of (the
+    /// definition, the live name set, the solver version, the rlimit)", and
+    /// PUBLICATION ORDER is in none of those. So the same definitions published
+    /// in either order must give byte-identical scripts.
+    ///
+    /// FAILS IF any name-derived component anywhere in the script — a sort, a
+    /// constructor, a selector, a function symbol, or one this test never
+    /// thought of — is read off the by-HASH index, because that index is exactly
+    /// a record of which alias was published last.
+    #[test]
+    fn script_bytes_do_not_depend_on_publication_order() {
+        let (h1, s1) = script_of(DATA_ANN_FIRST, "peek");
+        let (h2, s2) = script_of(DATA_ZOE_FIRST, "peek");
+        assert_eq!(h1, h2, "the premise: one definition, one hash");
+        assert_eq!(s1, s2, "one live name set, one script");
+
+        for goal in ["alfa", "zeta"] {
+            let (h1, s1) = script_of(FUNC_ALFA_FIRST, goal);
+            let (h2, s2) = script_of(FUNC_ZETA_FIRST, goal);
+            assert_eq!(h1, h2, "the premise: one definition, one hash");
+            assert_eq!(s1, s2, "one live name set, one script");
+        }
+    }
+
+    /// §7.1 makes the rule TOTAL: "if NO name is currently bound to that hash —
+    /// reachable for a superseded dependency — it is the object's own stored
+    /// metadata name". Rebinding a name to a new object is how that state is
+    /// reached: the old hash stays in the by-hash index with its own record and
+    /// is reachable as a dependency, but no live name resolves to it.
+    ///
+    /// FAILS IF the lookup only scans the live name set: the superseded object
+    /// would have NO naming alias, and a symbol derived from it would be empty
+    /// (`fn_`) or the lookup would panic.
+    #[test]
+    fn a_superseded_object_falls_back_to_its_own_stored_record() {
+        const REBOUND: &str = r#"
+(defn shifted [] [(n Int)] Int (+ n 1)
+  (prop off-by-one [(n Int)] (== (shifted n) (+ n 1))))
+(defn shifted [] [(n Int)] Int (+ n 2)
+  (prop off-by-two [(n Int)] (== (shifted n) (+ n 2))))"#;
+        let store =
+            elaborate_corpus(&[("p71.oath".to_string(), REBOUND.to_string())]).expect("elaborates");
+        let live = store.func_by_name.get("shifted").expect("bound").hash.clone();
+        let superseded: Vec<String> = store
+            .func_by_hash
+            .keys()
+            .filter(|h| **h != live)
+            .cloned()
+            .collect();
+        assert_eq!(superseded.len(), 1, "the premise: one object was superseded");
+        let fi = store
+            .naming_alias_func(&superseded[0])
+            .expect("the rule is TOTAL — a superseded object still has a naming alias");
+        assert_eq!(fi.hash, superseded[0], "the fallback record is the object's OWN record");
+        assert_eq!(fi.name, "shifted", "its own stored metadata name");
+    }
+
+    /// Bytewise, NOT by code point or by locale: `Zs` vs `Z_` decides on
+    /// `s` = 0x73 against `_` = 0x5f, so `Z_` is the least name — the opposite of
+    /// what comparing the SANITIZED forms would give, since sanitization maps
+    /// `-` to `_` and would make `Z-s` and `Z_s` identical strings.
+    ///
+    /// `Zs` is published SECOND here deliberately, so the by-HASH index's
+    /// last-wins answer and the sanitized-comparison answer both differ from the
+    /// right one.
+    ///
+    /// FAILS IF the comparison is made after sanitization, or on anything other
+    /// than the published bytes.
+    #[test]
+    fn the_comparison_is_bytewise_on_the_name_as_published() {
+        const SUFFIXED: &str = r#"
+(data Z-s [] (MkZds Int))
+(data Zs [] (MkZs Int))
+(defn look [] [(v Zs)] Int
+  (match v ((MkZs n) n))
+  (prop look-is-the-field [(n Int)] (== (look (MkZs n)) n)))"#;
+        let store =
+            elaborate_corpus(&[("p71.oath".to_string(), SUFFIXED.to_string())]).expect("elaborates");
+        let h = store.data_by_name.get("Zs").expect("bound").hash.clone();
+        assert_eq!(store.data_by_name.get("Z-s").expect("bound").hash, h, "the premise: one object");
+        assert_eq!(
+            store.naming_alias_data(&h).expect("has an alias").name,
+            "Z-s",
+            "`Z-s` < `Zs` bytewise: 0x2d < 0x73"
+        );
+        let (_, script) = script_of(SUFFIXED, "look");
+        assert!(
+            script.contains("(declare-datatypes ((Z_s 0)) (((MkZds_Z_s (MkZds_Z_s_0 Int)))))"),
+            "the alias is chosen BEFORE sanitization and sanitized after:\n{}",
+            script
+        );
     }
 }
